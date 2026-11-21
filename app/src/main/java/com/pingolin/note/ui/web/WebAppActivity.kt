@@ -436,6 +436,15 @@ class WebAppActivity : AppCompatActivity() {
                 }
                 if (req.url.scheme == SETTINGS_SCHEME) {
                     val section = req.url.getQueryParameter("section")
+                    // The page's "Delete account" row opens the deletion
+                    // warning itself. A sheet in between would hold just
+                    // that one button. Like every other section this only
+                    // opens: nothing is deleted without the warning, the
+                    // password and a second confirmation, all native.
+                    if (section == WebAppDeviceState.SECTION_ACCOUNT) {
+                        com.pingolin.note.ui.settings.DeleteAccountFlow.start(supportFragmentManager)
+                        return true
+                    }
                     // A named device group opens as a sheet over this page:
                     // the notes stay behind it and it is dismissed, not
                     // navigated away from. Starting another Activity for one
