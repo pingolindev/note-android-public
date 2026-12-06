@@ -770,6 +770,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -812,6 +814,8 @@ fun uniffi_note_collab_sdk_checksum_func_generate_note_signing_keypair(
 fun uniffi_note_collab_sdk_checksum_func_open_seal(
 ): Short
 fun uniffi_note_collab_sdk_checksum_func_seal_for_recipient(
+): Short
+fun uniffi_note_collab_sdk_checksum_func_seal_note_share_content_key(
 ): Short
 fun uniffi_note_collab_sdk_checksum_func_sign_note_share_wrap(
 ): Short
@@ -939,6 +943,8 @@ fun uniffi_note_collab_sdk_fn_func_generate_note_signing_keypair(uniffi_out_err:
 fun uniffi_note_collab_sdk_fn_func_open_seal(`wrappedB64`: RustBuffer.ByValue,`privateKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_note_collab_sdk_fn_func_seal_for_recipient(`contentKey`: RustBuffer.ByValue,`recipientPublicKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_note_collab_sdk_fn_func_seal_note_share_content_key(`contentKey`: RustBuffer.ByValue,`itemId`: RustBuffer.ByValue,`generation`: Int,`senderUserId`: RustBuffer.ByValue,`recipientUserId`: RustBuffer.ByValue,`recipientSharingPubkeyHex`: RustBuffer.ByValue,`recipientSigningPubkeyHex`: RustBuffer.ByValue,`recipientKemPubkeyHex`: RustBuffer.ByValue,`kemStatementSignatureHex`: RustBuffer.ByValue,`secretSeed`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_note_collab_sdk_fn_func_sign_note_share_wrap(`secretSeed`: RustBuffer.ByValue,`params`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1116,6 +1122,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_note_collab_sdk_checksum_func_seal_for_recipient() != 21155.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_note_collab_sdk_checksum_func_seal_note_share_content_key() != 36554.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_note_collab_sdk_checksum_func_sign_note_share_wrap() != 9272.toShort()) {
@@ -1801,6 +1810,38 @@ public object FfiConverterTypeNoteCiphertext: FfiConverterRustBuffer<NoteCiphert
 
 
 
+data class NoteShareSeal (
+    var `pqWrappedKeyB64`: kotlin.String, 
+    var `pqWrapSignatureHex`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNoteShareSeal: FfiConverterRustBuffer<NoteShareSeal> {
+    override fun read(buf: ByteBuffer): NoteShareSeal {
+        return NoteShareSeal(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NoteShareSeal) = (
+            FfiConverterString.allocationSize(value.`pqWrappedKeyB64`) +
+            FfiConverterString.allocationSize(value.`pqWrapSignatureHex`)
+    )
+
+    override fun write(value: NoteShareSeal, buf: ByteBuffer) {
+            FfiConverterString.write(value.`pqWrappedKeyB64`, buf)
+            FfiConverterString.write(value.`pqWrapSignatureHex`, buf)
+    }
+}
+
+
+
 data class NoteShareWrapParams (
     var `senderUserId`: kotlin.String, 
     var `recipientUserId`: kotlin.String, 
@@ -2072,6 +2113,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeNoteShareSeal: FfiConverterRustBuffer<NoteShareSeal?> {
+    override fun read(buf: ByteBuffer): NoteShareSeal? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNoteShareSeal.read(buf)
+    }
+
+    override fun allocationSize(value: NoteShareSeal?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNoteShareSeal.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NoteShareSeal?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNoteShareSeal.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceByteArray: FfiConverterRustBuffer<List<kotlin.ByteArray>> {
     override fun read(buf: ByteBuffer): List<kotlin.ByteArray> {
         val len = buf.getInt()
@@ -2221,6 +2294,15 @@ public object FfiConverterSequenceByteArray: FfiConverterRustBuffer<List<kotlin.
     uniffiRustCallWithError(CollabException) { _status ->
     UniffiLib.INSTANCE.uniffi_note_collab_sdk_fn_func_seal_for_recipient(
         FfiConverterByteArray.lower(`contentKey`),FfiConverterString.lower(`recipientPublicKey`),_status)
+}
+    )
+    }
+    
+ fun `sealNoteShareContentKey`(`contentKey`: kotlin.ByteArray, `itemId`: kotlin.String, `generation`: kotlin.UInt, `senderUserId`: kotlin.String, `recipientUserId`: kotlin.String, `recipientSharingPubkeyHex`: kotlin.String, `recipientSigningPubkeyHex`: kotlin.String, `recipientKemPubkeyHex`: kotlin.String, `kemStatementSignatureHex`: kotlin.String, `secretSeed`: kotlin.ByteArray): NoteShareSeal? {
+            return FfiConverterOptionalTypeNoteShareSeal.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_note_collab_sdk_fn_func_seal_note_share_content_key(
+        FfiConverterByteArray.lower(`contentKey`),FfiConverterString.lower(`itemId`),FfiConverterUInt.lower(`generation`),FfiConverterString.lower(`senderUserId`),FfiConverterString.lower(`recipientUserId`),FfiConverterString.lower(`recipientSharingPubkeyHex`),FfiConverterString.lower(`recipientSigningPubkeyHex`),FfiConverterString.lower(`recipientKemPubkeyHex`),FfiConverterString.lower(`kemStatementSignatureHex`),FfiConverterByteArray.lower(`secretSeed`),_status)
 }
     )
     }

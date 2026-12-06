@@ -18,6 +18,7 @@
 
 package com.pingolin.note.domain.repository
 
+import com.pingolin.note.collab.PqWriters
 import android.util.Log
 import com.pingolin.note.collab.NoteCrypto
 import com.pingolin.note.data.local.dao.ItemDao
@@ -101,6 +102,8 @@ class InvitationFinisher @Inject constructor(
     /** The app's own receive-side pins: read only, a veto for people the kept pins hold no record
      *  of ([PassSteps.receivePinRefuses]). */
     private val senderPins: com.pingolin.note.util.SenderKeyPinStore,
+    /** Signs the ML-DSA half of each seal's signature (post-quantum signatures). */
+    private val sealHalfSigner: com.pingolin.note.collab.ShareSealHalfSigner = com.pingolin.note.collab.ShareSealHalfSigner.NONE,
 ) {
     /** Tests only: the clock. */
     internal var clock: () -> Long = { System.currentTimeMillis() }
@@ -371,7 +374,7 @@ class InvitationFinisher @Inject constructor(
                         val sharing = u.sharingPublicKey
                         val signing = u.signingPublicKey
                         if (userId.isNullOrEmpty() || sharing.isNullOrEmpty() || signing.isNullOrEmpty()) continue
-                        out[u.email.lowercase()] = DirectoryKeys(userId, sharing, signing)
+                        out[u.email.lowercase()] = DirectoryKeys(userId, sharing, signing, u.kemPublicKey, u.kemKeySignature)
                     }
                 } catch (e: Exception) {
                     // Not an answer in the shape the page reads (a field Gson left null): no answer.
@@ -436,6 +439,22 @@ class InvitationFinisher @Inject constructor(
                 } catch (e: Exception) {
                     null
                 }?.takeIf { SIGNATURE.matches(it) } ?: return Outcome.CANNOT_SIGN
+                // Post-quantum: the same key sealed to the recipient's X-Wing key, beside the
+                // box, when this build writes seals and their statement verifies under the keys
+                // trusted above (those [trusted] matched against the pin).
+                // Only to the X-Wing key their pair-signed statement named, once one is pinned.
+                val pq = if (PqWriters.enabled() && keys.kemPub != null && keys.kemSignature != null &&
+                    kept.allowSealToKem(me, recipient, keys.kemPub) && senderPins.allowSealToKem(recipient, keys.kemPub, me)
+                ) {
+                    noteCrypto.sealNoteShareContentKey(
+                        contentKey, itemId, generation.toUInt(), me, recipient,
+                        keys.sharingPub.lowercase(), keys.signingPub.lowercase(), keys.kemPub, keys.kemSignature, owner.seed,
+                    )
+                } else {
+                    null
+                }
+                // The seal signature's ML-DSA half, by this account's root, beside it.
+                val pqHalf = pq?.let { sealed -> keys.kemPub?.let { kem -> sealHalfSigner.half(sealed.first, me, recipient, itemId, generation.toUInt(), kem) } }
                 if (!signedInAs(me)) return Outcome.ABORTED
                 val sent = try {
                     noteApi.shareNote(
@@ -446,6 +465,9 @@ class InvitationFinisher @Inject constructor(
                             wrappedKey = sealed,
                             sharerPublicKey = owner.sharerHex,
                             wrapSignature = signature,
+                            pqWrappedKey = pq?.first,
+                            pqWrapSignature = pq?.second,
+                            pqWrapSignatureMldsa = pqHalf,
                             finish = true,
                             contentKeyGeneration = generation,
                         ),

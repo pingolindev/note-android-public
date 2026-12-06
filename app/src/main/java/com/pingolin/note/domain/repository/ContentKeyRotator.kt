@@ -20,6 +20,7 @@ package com.pingolin.note.domain.repository
 
 import com.pingolin.note.collab.AttachmentBlobFormat
 import com.pingolin.note.collab.NoteCrypto
+import com.pingolin.note.collab.PqWriters
 import com.pingolin.note.collab.NotePayload
 import com.pingolin.note.collab.WrappedKeyPair
 import com.pingolin.note.data.local.dao.ItemDao
@@ -90,6 +91,8 @@ class ContentKeyRotator @Inject constructor(
     private val pinStore: SenderKeyPinStore,
     private val retainedContentKeyStore: RetainedContentKeyStore,
     private val okHttpClient: OkHttpClient,
+    /** Signs the ML-DSA half of each seal's signature (post-quantum signatures). */
+    private val sealHalfSigner: com.pingolin.note.collab.ShareSealHalfSigner = com.pingolin.note.collab.ShareSealHalfSigner.NONE,
 ) {
     data class RotationResult(
         val rotated: Boolean,
@@ -268,7 +271,13 @@ class ContentKeyRotator @Inject constructor(
 
             // Index the lookup by email → (sharingPub, userId, signingPub) so
             // sealing and signing both come out of the same fan-out call.
-            data class RecipientKeys(val sharingPub: String, val userId: String?, val signingPub: String?)
+            data class RecipientKeys(
+                val sharingPub: String,
+                val userId: String?,
+                val signingPub: String?,
+                val kemPub: String? = null,
+                val kemSignature: String? = null,
+            )
             val recipientByEmail: Map<String, RecipientKeys> = lookup?.body()?.data?.users
                 ?.filter { it.sharingPublicKey != null }
                 ?.associate { entry ->
@@ -276,6 +285,8 @@ class ContentKeyRotator @Inject constructor(
                         sharingPub = entry.sharingPublicKey!!,
                         userId = entry.userId,
                         signingPub = entry.signingPublicKey,
+                        kemPub = entry.kemPublicKey,
+                        kemSignature = entry.kemKeySignature,
                     )
                 } ?: emptyMap()
 
@@ -362,10 +373,37 @@ class ContentKeyRotator @Inject constructor(
                             )
                             failed += s.recipientEmail
                         } else {
+                            // Post-quantum: the new key sealed to the holder's X-Wing key,
+                            // beside the box, under the generation the rewrap is signed for, when
+                            // their statement verifies under the keys pin-checked above.
+                            val pq = if (
+                                PqWriters.enabled() && keys.userId != null && keys.signingPub != null &&
+                                keys.kemPub != null && keys.kemSignature != null && signingSeed != null && senderUserId != null &&
+                                // Only to the X-Wing key their pair-signed statement named, once one is pinned.
+                                pinStore.allowSealToKem(keys.userId, keys.kemPub)
+                            ) {
+                                noteCrypto.sealNoteShareContentKey(
+                                    newKey, noteId, (serverGen.coerceIn(0L, 0xFFFF_FFFEL) + 1L).toUInt(), senderUserId,
+                                    keys.userId, keys.sharingPub.lowercase(), keys.signingPub.lowercase(),
+                                    keys.kemPub, keys.kemSignature, signingSeed,
+                                )
+                            } else {
+                                null
+                            }
+                            // The seal signature's ML-DSA half, by this account's root, beside it.
+                            val pqHalf = if (pq != null && keys.userId != null && keys.kemPub != null && senderUserId != null) {
+                                sealHalfSigner.half(
+                                    pq.first, senderUserId, keys.userId, noteId,
+                                    (serverGen.coerceIn(0L, 0xFFFF_FFFEL) + 1L).toUInt(), keys.kemPub,
+                                )
+                            } else null
                             entries += RotateShareEntry(
                                 shareId = s.id,
                                 wrappedKey = sealed,
                                 wrapSignature = sig,
+                                pqWrappedKey = pq?.first,
+                                pqWrapSignature = pq?.second,
+                                pqWrapSignatureMldsa = pqHalf,
                             )
                         }
                     } else {

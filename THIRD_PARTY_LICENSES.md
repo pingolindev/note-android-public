@@ -16,7 +16,7 @@ its own licence.
 
 | Source | Covers | Produced by |
 |---|---|---|
-| `prodGmsRelease` runtime classpath | 153 JVM/Android dependencies | `com.jaredsburrows.license`, reading each POM's `<licenses>` block |
+| `prodGmsRelease` runtime classpath | 155 JVM/Android dependencies | `com.jaredsburrows.license`, reading each POM's `<licenses>` block |
 | `licenses/native-licenses.json` | 284 Rust crates | `licenses/collect-native-licenses.py` |
 | `licenses/supplement.json` | corrections, elections, embedded, vendored and proprietary components | maintained by hand |
 
@@ -27,6 +27,13 @@ repository and packaged into the APK. Every Rust crate compiled into them is
 therefore redistributed by this project, and its notice belongs here rather than
 only in the SDK repository the binaries were built from. A licence scan of the
 JVM classpath alone would miss all 284 of them.
+
+## The web editor
+
+The web editor in `assets/webapp/` is the note repository's `ui/` build, copied in
+when the APK is built. That build writes its own list, `assets/webapp/licenses.html`,
+from the packages it ships, and the app's licences screen opens it. The note
+repository's inventory of those packages is `ui/THIRD_PARTY_LICENSES.md`.
 
 ## Licence elections
 
@@ -75,8 +82,9 @@ under their own terms, linked below.
 | `com.google.android.play:integrity` | [Play Integrity API Terms of Service](https://developer.android.com/google/play/integrity/overview#tos) |
 | `com.google.firebase:firebase-iid-interop` | [Android Software Development Kit License](https://developer.android.com/studio/terms) |
 | `com.google.firebase:firebase-measurement-connector` | [Android Software Development Kit License](https://developer.android.com/studio/terms) |
+| `com.google.mlkit` | [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms) |
 
-## JVM and Android dependencies (153)
+## JVM and Android dependencies (155)
 
 Resolved from the `prodGmsRelease` runtime classpath.
 
@@ -183,6 +191,7 @@ Resolved from the `prodGmsRelease` runtime classpath.
 | com.google.android.gms:play-services-base | 18.9.0 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | com.google.android.gms:play-services-basement | 18.9.0 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | com.google.android.gms:play-services-cloud-messaging | 17.2.0 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
+| com.google.android.gms:play-services-mlkit-document-scanner | 16.0.0 | ML Kit Terms of Service | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | com.google.android.gms:play-services-stats | 17.0.2 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | com.google.android.gms:play-services-tasks | 18.4.0 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | [com.google.android.material:material](https://github.com/material-components/material-components-android) | 1.13.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
@@ -211,6 +220,7 @@ Resolved from the `prodGmsRelease` runtime classpath.
 | com.google.firebase:firebase-measurement-connector | 19.0.0 | Android Software Development Kit License | Proprietary Firebase interop shim. |
 | com.google.firebase:firebase-messaging | 25.0.2 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | com.google.guava:listenablefuture | 1.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
+| com.google.mlkit:common | 18.11.0 | ML Kit Terms of Service | Google ML Kit client library, under the document scanner (gms builds only). Proprietary; under Google's ML Kit terms, not an OSS licence. |
 | [com.squareup.okhttp3:logging-interceptor](https://square.github.io/okhttp/) | 5.4.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [com.squareup.okhttp3:okhttp](https://square.github.io/okhttp/) | 5.4.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [com.squareup.okio:okio](https://github.com/square/okio/) | 3.17.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
@@ -545,6 +555,7 @@ and `armeabi-v7a`.
 | ISC | 3 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 2 |
 | BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
+| ML Kit Terms of Service | 2 |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | Apache-2.0 (elected) | 1 |

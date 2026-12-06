@@ -536,6 +536,71 @@ class SettingsViewModelTest {
         assertEquals(256, java.util.Base64.getDecoder().decode(sessionKey.captured).size)
     }
 
+    /**
+     * Re-auth sends the login key from step 1's bcrypt output (the SDK's
+     * derivation, mocked here), and an answer without M2 stands only after a key was sent.
+     * [bcryptSalt] null = no key.
+     */
+    private suspend fun deletionAnsweredWithoutAProof(bcryptSalt: String?): Pair<AccountDeletionState, com.pingolin.note.data.remote.dto.SrpStep2Request> {
+        mockkStatic(android.util.Base64::class)
+        every { android.util.Base64.decode(any<String>(), any<Int>()) } answers {
+            java.util.Base64.getDecoder().decode(firstArg<String>())
+        }
+        every { android.util.Base64.encodeToString(any<ByteArray>(), any<Int>()) } answers {
+            java.util.Base64.getEncoder().encodeToString(firstArg<ByteArray>())
+        }
+        mockkStatic("uniffi.pingolin_mobile.Pingolin_mobileKt")
+        every { uniffi.pingolin_mobile.loginKeyFromBcrypt(any()) } returns "LK"
+        every { uniffi.pingolin_mobile.srpVerifyServerProof(any(), any(), any(), any(), any()) } returns false
+        every { sessionManager.getEmail() } returns "a@b.c"
+        val b64 = { bytes: ByteArray -> java.util.Base64.getEncoder().encodeToString(bytes) }
+        coEvery { authApi.reauthStep1() } returns RetrofitResponse.success(
+            ApiResponse(
+                success = true,
+                data = com.pingolin.note.data.remote.dto.SrpStep1Response(
+                    salt = b64(ByteArray(16) { 1 }),
+                    serverPublic = b64(byteArrayOf(2)),
+                    sessionId = "s1",
+                    bcryptSalt = bcryptSalt,
+                ),
+            )
+        )
+        val sent = slot<com.pingolin.note.data.remote.dto.SrpStep2Request>()
+        coEvery { authApi.reauthStep2(capture(sent)) } returns RetrofitResponse.success(
+            ApiResponse(
+                success = true,
+                data = com.pingolin.note.data.remote.dto.ReauthStep2Response(reauthToken = "rt", serverProof = null),
+            )
+        )
+        // The deletion itself is refused here: only whether it was asked matters.
+        coEvery { authApi.deleteAccount(any()) } returns RetrofitResponse.success(ApiResponse(success = false, data = null))
+        val vm = SettingsViewModel(
+            sessionManager, syncRepository, authApi, noteApi, noteRepository, quotaManager, application, localDataWiper,
+            logoutOrchestrator,
+            pushNotificationManager, userMetadata,
+            noteCrypto, retainedContentKeyStore, accountTrustTidy,
+        )
+        vm.deleteAccount("pw".toCharArray())
+        val settled = vm.deletionState.first { it !is AccountDeletionState.Idle && it !is AccountDeletionState.InProgress }
+        return settled to sent.captured
+    }
+
+    @Test
+    fun `deleteAccount_reauthSendsItsLoginKey_andAnAnswerWithoutM2StandsOnlyAfterOne`() = runTest {
+        val (_, sent) = deletionAnsweredWithoutAProof(bcryptSalt = "\$2a\$04\$abcdefghijklmnopqrstuu")
+        assertEquals("LK", sent.loginKey)
+        coVerify(exactly = 1) { authApi.deleteAccount(any()) }
+        verify(exactly = 0) { uniffi.pingolin_mobile.srpVerifyServerProof(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `deleteAccount_anAnswerWithoutM2_afterNoKeyWasSent_deletesNothing`() = runTest {
+        val (settled, sent) = deletionAnsweredWithoutAProof(bcryptSalt = null)
+        assertEquals(null, sent.loginKey)
+        assertEquals(AccountDeletionState.Failed("Couldn't check your password just now."), settled)
+        coVerify(exactly = 0) { authApi.deleteAccount(any()) }
+    }
+
     // =============================================================================
     // A refused deletion is said in this app's words, never the server's
     // =============================================================================

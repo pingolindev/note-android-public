@@ -35,6 +35,9 @@ object ApiErrors {
     const val NOT_ALLOWED = "You don't have permission to do that."
     const val GONE = "That isn't there any more."
 
+    /** note-backend's `error_code` for a write from an account waiting for a parent (403): kept, not dropped. */
+    const val PARENT_APPROVAL_NEEDED = "parent_approval_needed"
+
     /** The line for a refusal with this [status] and [errorCode], else [fallback]. */
     fun plainLine(status: Int, errorCode: String?, fallback: String): String {
         val code = errorCode.orEmpty()

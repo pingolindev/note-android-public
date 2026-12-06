@@ -19,6 +19,10 @@
 package com.pingolin.note.domain.repository
 
 import com.pingolin.note.collab.NoteCrypto
+import com.pingolin.note.collab.PqWriters
+import com.pingolin.note.collab.VaultV2
+import com.pingolin.note.collab.VaultV2Writes
+import kotlinx.coroutines.test.advanceUntilIdle
 import com.pingolin.note.collab.NotePayload
 import com.pingolin.note.data.local.dao.ItemDao
 import com.pingolin.note.data.local.entity.ItemEntity
@@ -342,6 +346,45 @@ class UserMetadataStoreTest {
 
         assertEquals(1, creates)
         assertEquals("nb-2", storedBlob().getJSONArray("acceptedNotebooks").getString(0))
+    }
+
+    /** Post-quantum: the list, sealed straight under the vault key, goes under vault key v2 once
+     *  the account reads it (VaultV2.forWrite). */
+    @Test
+    fun `theList_isSealedUnderVaultV2_onceTheAccountReadsIt`() = runTest {
+        val v1 = ByteArray(32) { 7 }
+        val v2 = ByteArray(32) { 2 }
+        val wasEnabled = PqWriters.enabled
+        val wasSession = VaultV2.session
+        val wasDerive = VaultV2.derive
+        val wasFetch = VaultV2Writes.fetchNoteReads
+        val wasScope = VaultV2Writes.scope
+        try {
+            PqWriters.enabled = { true }
+            VaultV2.forget()
+            VaultV2Writes.forget()
+            VaultV2.session = { java.util.Base64.getEncoder().encodeToString(v1) to "root" }
+            VaultV2.derive = { v2 }
+            VaultV2Writes.scope = this
+            VaultV2Writes.fetchNoteReads = { 3 }
+            VaultV2Writes.refresh()
+            advanceUntilIdle()
+            stored = null
+
+            store.mutate { it.put("acceptedNotebooks", org.json.JSONArray(listOf("nb-2"))) }
+
+            assertEquals(1, creates)
+            verify { noteCrypto.encryptNoteWithContentKey(any(), match { it.contentEquals(v2) }) }
+            verify(exactly = 0) { noteCrypto.encryptNoteWithContentKey(any(), match { it.contentEquals(v1) }) }
+        } finally {
+            PqWriters.enabled = wasEnabled
+            VaultV2.session = wasSession
+            VaultV2.derive = wasDerive
+            VaultV2Writes.fetchNoteReads = wasFetch
+            VaultV2Writes.scope = wasScope
+            VaultV2.forget()
+            VaultV2Writes.forget()
+        }
     }
 
     // --- the display path ----------------------------------------------------

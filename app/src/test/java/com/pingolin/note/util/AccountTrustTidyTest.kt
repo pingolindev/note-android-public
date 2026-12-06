@@ -63,6 +63,7 @@ class AccountTrustTidyTest {
     private lateinit var retained: RetainedContentKeyStore
     private lateinit var emails: AccountEmailStore
     private lateinit var web: KeptWebTrustStore
+    private lateinit var anchors: SharePairsAnchorStore
 
     @Before
     fun setUp() {
@@ -79,9 +80,10 @@ class AccountTrustTidyTest {
         retained = RetainedContentKeyStore({ retiredPrefs }, session)
         emails = AccountEmailStore { emailPrefs }
         web = KeptWebTrustStore { webPrefs }
+        anchors = SharePairsAnchorStore({ fresh("tidy_anchors") }, session)
     }
 
-    private fun tidy(e: AccountEmailStore = emails) = AccountTrustTidy(pins, floors, retained, e, web)
+    private fun tidy(e: AccountEmailStore = emails) = AccountTrustTidy(pins, floors, retained, e, web, anchors)
 
     /** [account] signed in once: a pin, a floor, a binding, a retired wrap and its typed e-mail. */
     private fun keptTrustOf(account: String, email: String?) {

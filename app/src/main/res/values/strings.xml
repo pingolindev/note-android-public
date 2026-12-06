@@ -82,7 +82,6 @@
     <string name="auth_resend_verification">Resend Verification Email</string>
     <string name="auth_waiting_for_verification">Waiting for verification…</string>
     <string name="auth_skip_for_now">Skip for now</string>
-    <string name="auth_invalid_verification_link">Invalid verification link</string>
     <string name="auth_no_email_app">No email app found</string>
     <string name="auth_email_verified">Email verified</string>
     <string name="auth_2fa_title">Two-factor authentication</string>
@@ -138,4 +137,9 @@
     <string name="settings_delete_account">Delete Account</string>
     <string name="app_lock_block_screenshots">Block screenshots</string>
     <string name="app_lock_block_screenshots_description">Hide note content in screenshots and the app switcher</string>
+    <!-- Before the first scan with Google's document scanner, and from its
+         Settings row (ScanConsent). -->
+    <string name="scan_consent_message">Scanning uses Google\'s scanner, which sends Google details about your phone and the scan, not the pages. Allow it?</string>
+    <string name="scan_consent_allow">Allow</string>
+    <string name="scan_consent_not_now">Not now</string>
 </resources>

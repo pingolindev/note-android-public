@@ -27,7 +27,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -102,33 +101,7 @@ class AuthActivity : AppCompatActivity() {
         if (intent?.getStringExtra(EXTRA_REAUTH_REASON) == REAUTH_KEYS) {
             showFormError(getString(R.string.auth_keys_unavailable))
         }
-        val data = intent?.data
-        // Verify-email deep link from the welcome email. Handles both
-        // the https path (configured in AssetLinks) and the
-        // note://verify-email scheme used as a fallback.
-        if (data != null && (data.path?.contains("verify-email") == true || data.host == "verify-email")) {
-            val token = data.getQueryParameter("token")
-            if (!token.isNullOrBlank() && isValidTokenFormat(token)) {
-                viewModel.verifyEmail(token)
-                return
-            } else if (!token.isNullOrBlank()) {
-                Log.w(TAG, "Rejecting invalid token format in deep link")
-                Toast.makeText(this, R.string.auth_invalid_verification_link, Toast.LENGTH_SHORT).show()
-            }
-        }
-
         if (viewModel.isLoggedIn()) navigateToMain()
-    }
-
-    /**
-     * SECURITY: validate token format before sending to /verify-email,
-     * opaque safe-character whitelist + length cap so a hostile
-     * deep link can't push arbitrary content into the request body.
-     */
-    private fun isValidTokenFormat(token: String): Boolean {
-        if (token.length > 256) return false
-        if (token.length < 20) return false
-        return Regex("^[A-Za-z0-9\\-_+=/.]+$").matches(token)
     }
 
     private fun setupUI() {
@@ -410,8 +383,6 @@ class AuthActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val TAG = "AuthActivity"
-
         /** Why an already-signed-in user is being asked to sign in again. */
         const val EXTRA_REAUTH_REASON = "reauth_reason"
 

@@ -128,6 +128,68 @@ object AppModule {
         return CryptoManager()
     }
 
+    /** Account statements are checked by this app's CryptoManager. */
+    @Provides
+    @Singleton
+    fun provideAccountStatementVerifier(cryptoManager: CryptoManager): com.pingolin.note.collab.AccountStatementVerifier =
+        object : com.pingolin.note.collab.AccountStatementVerifier {
+            override fun verifies(
+                userId: String, sharingHex: String, pinnedSigningHex: String, kemHex: String,
+                mldsaHex: String, pqKeysSignatureHex: String, pqKeysMldsaSignatureHex: String,
+            ): Boolean = cryptoManager.verifyAccountPqKeys(
+                userId, sharingHex, pinnedSigningHex, kemHex, mldsaHex, pqKeysSignatureHex, pqKeysMldsaSignatureHex,
+            )
+        }
+
+    /** A share sealed alone is opened with the root this app's CryptoManager holds. */
+    @Provides
+    @Singleton
+    fun provideShareSealOpener(
+        cryptoManager: CryptoManager,
+        anchors: com.pingolin.note.util.SharePairsAnchorStore,
+    ): com.pingolin.note.collab.ShareSealOpener = com.pingolin.note.collab.AnchoredShareSealOpener(
+        object : com.pingolin.note.collab.ShareSealOpener {
+            override fun canOpen() = runCatching { cryptoManager.hasPqRoot() }.getOrDefault(false)
+            override fun open(
+                sealBase64: String, signatureHex: String, signerHex: String, senderUserId: String,
+                recipientUserId: String, itemId: String, generation: UInt, mldsaHalfHex: String?, signerMldsaHex: String?,
+            ): ByteArray? = cryptoManager.openNoteShareSeal(
+                sealBase64, signatureHex, signerHex, senderUserId, recipientUserId, itemId, generation, mldsaHalfHex, signerMldsaHex,
+            )
+        },
+        anchors,
+    )
+
+    /** Share seals are checked with the root this app's CryptoManager holds. */
+    @Provides
+    @Singleton
+    fun provideShareSealChecker(
+        cryptoManager: CryptoManager,
+        anchors: com.pingolin.note.util.SharePairsAnchorStore,
+    ): com.pingolin.note.collab.ShareSealChecker = com.pingolin.note.collab.AnchoredShareSealChecker(
+        com.pingolin.note.collab.ShareSealChecker { key, seal, signature, signer, sender, recipient, item, generation, half, signerMldsa ->
+            cryptoManager.checkNoteShareSeal(key, seal, signature, signer, sender, recipient, item, generation, half, signerMldsa)
+        },
+        anchors,
+    )
+
+    /** Signature pairs required on Note's shares: the per-item ML-DSA anchor (kept trust, like the pins). */
+    @Provides
+    @Singleton
+    fun provideSharePairsAnchorStore(
+        @ApplicationContext context: Context,
+        sessionManager: SessionManager,
+    ): com.pingolin.note.util.SharePairsAnchorStore =
+        com.pingolin.note.util.SharePairsAnchorStore(context, sessionManager)
+
+    /** A share seal signature's ML-DSA half, by the root this app's CryptoManager holds. */
+    @Provides
+    @Singleton
+    fun provideShareSealHalfSigner(cryptoManager: CryptoManager): com.pingolin.note.collab.ShareSealHalfSigner =
+        com.pingolin.note.collab.ShareSealHalfSigner { seal, sender, recipient, item, generation, kem ->
+            runCatching { cryptoManager.noteShareSealMldsaHalf(seal, sender, recipient, item, generation, kem) }.getOrNull()
+        }
+
     @Provides
     @Singleton
     fun provideNoteCrypto(): com.pingolin.note.collab.NoteCrypto {

@@ -203,6 +203,18 @@ class InvitationFinisherTest {
         override fun openSeal(wrappedB64: String, privateKey: ByteArray): ByteArray? = error("not used")
         override fun verifyNoteShareWrap(signingPubkeyHex: String, signatureHex: String, senderUserId: String, recipientUserId: String, itemId: String, contentKeyVersion: UInt, wrappedKeyB64: String): Boolean? = error("not used")
         override fun verifyNoteShareWrapGen(signingPubkeyHex: String, signatureHex: String, senderUserId: String, recipientUserId: String, itemId: String, contentKeyVersion: UInt, wrappedKeyB64: String): WrapVerify? = error("not used")
+
+        /** What the post-quantum writer was asked: (recipient, their sharing, signing, X-Wing key, statement, generation, with this account's seed). */
+        val pqSealed = mutableListOf<List<Any>>()
+        override fun sealNoteShareContentKey(
+            contentKey: ByteArray, itemId: String, generation: UInt, senderUserId: String, recipientUserId: String,
+            recipientSharingHex: String, recipientSigningHex: String, recipientKemHex: String, kemStatementSignatureHex: String,
+            signingSeed: ByteArray,
+        ): Pair<String, String>? {
+            check(contentKey.contentEquals(noteKey)) { "sealed something else than the note's key" }
+            pqSealed += listOf(recipientUserId, recipientSharingHex, recipientSigningHex, recipientKemHex, kemStatementSignatureHex, generation, signingSeed.contentEquals(seed))
+            return "seal" to "sig"
+        }
     }
 
     @Before
@@ -306,6 +318,50 @@ class InvitationFinisherTest {
     }
 
     // --- 2. A kept pin decides ---
+
+    // --- Post-quantum: a seal beside the box ---
+
+    @Test
+    fun `a dev build seals beside the box to the listed X-Wing key, under the keys the pin matched`() = runTest {
+        val was = com.pingolin.note.collab.PqWriters.enabled
+        com.pingolin.note.collab.PqWriters.enabled = { true }
+        try {
+            store.keep(me, pinsBlob(sharing = sharingKey), null, null)
+            directory = listOf(PublicKeyLookupEntry("zoe@example.test", zoe, sharingKey, signingKey, "kk", "ss"))
+            val r = row()
+            rows = listOf(r)
+            assertEquals(listOf(r.shareId), finisher().afterSync(me))
+            val request = sent.single().second
+            assertEquals("seal", request.pqWrappedKey)
+            assertEquals("sig", request.pqWrapSignature)
+            assertEquals(listOf(listOf<Any>(zoe, sharingKey, signingKey, "kk", "ss", crypto.signed.single().version, true)), crypto.pqSealed)
+        } finally {
+            com.pingolin.note.collab.PqWriters.enabled = was
+        }
+    }
+
+    @Test
+    fun `no seal without a listed X-Wing key, nor with writers off`() = runTest {
+        val was = com.pingolin.note.collab.PqWriters.enabled
+        try {
+            com.pingolin.note.collab.PqWriters.enabled = { true }
+            store.keep(me, pinsBlob(sharing = sharingKey), null, null)
+            directory = listOf(entry())
+            rows = listOf(row())
+            finisher().afterSync(me)
+            assertEquals(null, sent.single().second.pqWrappedKey)
+
+            com.pingolin.note.collab.PqWriters.enabled = { false }
+            sent.clear()
+            directory = listOf(PublicKeyLookupEntry("zoe@example.test", zoe, sharingKey, signingKey, "kk", "ss"))
+            rows = listOf(row())
+            finisher().afterSync(me)
+            assertEquals(null, sent.singleOrNull()?.second?.pqWrappedKey)
+            assertEquals(emptyList<List<Any>>(), crypto.pqSealed)
+        } finally {
+            com.pingolin.note.collab.PqWriters.enabled = was
+        }
+    }
 
     @Test
     fun `a kept pin with the directory's sharing key is sealed to, in any case, and records no seal`() = runTest {

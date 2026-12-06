@@ -63,6 +63,8 @@ object WebAppDeviceState {
     const val SECTION_DIAGNOSTICS = "diagnostics"
     const val SECTION_ABOUT = "about"
     const val SECTION_ACCOUNT = "account"
+    /** Google's document scanner (ScanConsent): answered by the consent question itself, not a sheet. */
+    const val SECTION_SCANNER = "scanner"
 
     /**
      * Build the JS that assigns `window.__pingolinDevice`.
@@ -105,13 +107,19 @@ object WebAppDeviceState {
          * version name on one side would look like a mistake on the other.
          */
         val appVersion: String?,
+        /**
+         * Google's document scanner (ScanConsent): whether the person allowed it, or null where there is no
+         * scanner (the build without Google Play services, or Play services missing), which shows no row.
+         */
+        val scanner: Boolean? = null,
     )
 
-    fun from(session: SessionManager) = Device(
+    fun from(session: SessionManager, scanner: Boolean? = null) = Device(
         pushType = session.getPushType(),
         pushEndpoint = session.getPushEndpoint(),
         appVersion = "${com.pingolin.note.BuildConfig.VERSION_NAME} " +
             "(${com.pingolin.note.BuildConfig.VERSION_CODE})",
+        scanner = scanner,
     )
 
     /** The snapshot itself: pure, so the unit test can read it directly. */
@@ -139,6 +147,13 @@ object WebAppDeviceState {
             // thing. The sheet states each protection exactly.
             row("security", "Security", "", SECTION_SECURITY),
             row("push", "Push delivery", push, SECTION_NOTIFICATIONS),
+        ) + listOfNotNull(
+            // Only where there is a scanner. Its value is the answer to the consent question, which the row asks
+            // again (ScanConsent).
+            device.scanner?.let { allowed ->
+                row("scanner", "Google's scanner", if (allowed) "Allowed" else "Not allowed", SECTION_SCANNER)
+            },
+        ) + listOf(
             // These three have to be rows.
             //
             // The panel renders `rows` and nothing else: it never
@@ -168,6 +183,7 @@ object WebAppDeviceState {
                     put("diagnostics", SECTION_DIAGNOSTICS)
                     put("about", SECTION_ABOUT)
                     put("account", SECTION_ACCOUNT)
+                    put("scanner", SECTION_SCANNER)
                 },
             )
         }

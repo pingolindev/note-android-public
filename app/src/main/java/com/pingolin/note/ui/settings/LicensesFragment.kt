@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
 import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
 import com.pingolin.note.databinding.FragmentLicensesBinding
@@ -69,6 +70,14 @@ class LicensesFragment : Fragment() {
         binding.licensesToolbar.setNavigationOnClickListener {
             requireActivity().onBackPressedDispatcher.onBackPressed()
         }
+        // From the web editor's list, back (the toolbar's too) returns to this
+        // document instead of closing the screen.
+        val backToNotices = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                _binding?.licensesWebView?.goBack()
+            }
+        }
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backToNotices)
 
         binding.licensesWebView.apply {
             // JavaScript stays off. The asset is static markup, so there is
@@ -85,6 +94,10 @@ class LicensesFragment : Fragment() {
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
             webViewClient = object : WebViewClient() {
+                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                    backToNotices.isEnabled = view.canGoBack()
+                }
+
                 // Every licence row links to an upstream project or licence
                 // text. Those are real web URLs, so hand them to the browser
                 // rather than navigating this WebView off its offline asset.
@@ -92,6 +105,13 @@ class LicensesFragment : Fragment() {
                     view: WebView,
                     request: WebResourceRequest,
                 ): Boolean {
+                    val url = request.url.toString()
+                    if (opensInPlace(url)) {
+                        // The web editor's list, from the copy of the editor in
+                        // this APK. A build made without the editor (a local
+                        // one) has no copy, and the link does nothing.
+                        return !hasAsset(WEB_EDITOR_LICENSES_ASSET)
+                    }
                     val intent = android.content.Intent(
                         android.content.Intent.ACTION_VIEW,
                         request.url.toString().toUri(),
@@ -107,6 +127,9 @@ class LicensesFragment : Fragment() {
         }
     }
 
+    private fun hasAsset(path: String): Boolean =
+        runCatching { requireContext().assets.open(path).close() }.isSuccess
+
     override fun onDestroyView() {
         // The WebView outlives the binding otherwise and leaks the fragment's
         // context through its own view hierarchy.
@@ -119,5 +142,20 @@ class LicensesFragment : Fragment() {
         /** Written by `:app:generateThirdPartyLicenses`; see the class doc. */
         const val ASSET_FILE = "open_source_licenses.html"
         private const val ASSET_URL = "file:///android_asset/$ASSET_FILE"
+
+        /**
+         * The web editor's own list, which its build writes (note ui/vite-licenses.ts)
+         * and the APK build copies in with the rest of the editor (assets/webapp).
+         */
+        const val WEB_EDITOR_LICENSES_ASSET = "webapp/licenses.html"
+        const val WEB_EDITOR_LICENSES_URL = "file:///android_asset/$WEB_EDITOR_LICENSES_ASSET"
+
+        /**
+         * Shown here rather than handed to the browser: the two documents of this
+         * screen, at any anchor. Nothing else from the APK: the editor's own page
+         * would start with no JavaScript and no way to sign in.
+         */
+        fun opensInPlace(url: String): Boolean =
+            url.substringBefore('#').let { it == ASSET_URL || it == WEB_EDITOR_LICENSES_URL }
     }
 }

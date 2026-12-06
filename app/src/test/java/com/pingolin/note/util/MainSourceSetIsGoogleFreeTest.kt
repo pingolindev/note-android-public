@@ -96,11 +96,12 @@ class MainSourceSetIsGoogleFreeTest {
 
         assertEquals(
             "Expected the Firebase service, its manifest entry, the Play Integrity " +
-                "manager and the FCM token provider to be the Google surface of this " +
-                "app. Found: $referencing",
+                "manager, the FCM token provider and the document scanner to be the " +
+                "Google surface of this app. Found: $referencing",
             listOf(
                 "AndroidManifest.xml",
                 "java/com/pingolin/note/service/NoteFirebaseMessagingService.kt",
+                "java/com/pingolin/note/ui/web/DocumentScan.kt",
                 "java/com/pingolin/note/util/FirebaseFcmTokenProvider.kt",
                 "java/com/pingolin/note/util/PlayIntegrityManager.kt",
             ),

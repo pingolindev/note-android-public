@@ -112,7 +112,7 @@ object PinnedNoteService {
         val title = NotificationDetail.pinnedTitle(detailLevel, note.title)
         val preview = NotificationDetail.pinnedPreview(
             detailLevel,
-            note.decryptedContent?.let { extractBody(it) }?.take(100),
+            note.decryptedContent?.let { extractBody(it) }?.let { com.pingolin.note.widget.WidgetText.plain(it, limit = 100) }?.take(100),
         ) ?: ""
 
         val notification = NotificationCompat.Builder(context, CHANNEL_PINNED_NOTES)

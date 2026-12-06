@@ -352,4 +352,96 @@ class SenderKeyPinStoreTest {
         assertThrows(StoreUnreadable::class.java) { store().peekPinned(alice, me) }
         assertEquals("{not json", prefs.getString("sender_pins:$me", null))
     }
+
+    // ── ML-DSA keys beside the classical pin (post-quantum signatures) ──
+
+    private val mldsaA = "e".repeat(3904)
+    private val mldsaB = "f".repeat(3904)
+
+    @Test
+    fun `an ML-DSA key is pinned only beside a matching pin, when the statement verifies with the pinned key, and never replaced`() {
+        val s = store()
+        assertThrows(IllegalStateException::class.java) { s.pinMldsa(alice, signA, shareA, mldsaA, { true }) }
+        s.pin(alice, signA, shareA)
+        var verifiedUnder: String? = null
+        assertEquals(SenderKeyPinStore.MlDsaPinState.NewPinning, s.pinMldsa(alice, signA, shareA, mldsaA, { verifiedUnder = it; true }))
+        assertEquals(signA, verifiedUnder)
+        assertEquals(SenderKeyPinStore.MlDsaPinState.Matched, s.pinMldsa(alice, signA.uppercase(), shareA, mldsaA.uppercase(), { true }))
+        assertEquals(SenderKeyPinStore.MlDsaPinState.Changed, s.pinMldsa(alice, signA, shareA, mldsaB, { true }))
+        assertEquals(mldsaA, s.pinnedMldsa(alice))
+        // A statement that does not verify, keys that differ, or not an ML-DSA key: nothing.
+        val fresh = "1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        s.pin(fresh, signB, shareB)
+        assertThrows(IllegalStateException::class.java) { s.pinMldsa(fresh, signB, shareB, mldsaA, { false }) }
+        assertThrows(IllegalStateException::class.java) { s.pinMldsa(fresh, signA, shareB, mldsaA, { true }) }
+        assertThrows(IllegalStateException::class.java) { s.pinMldsa(fresh, signB, shareA, mldsaA, { true }) }
+        assertThrows(IllegalStateException::class.java) { s.pinMldsa(fresh, signB, shareB, "e".repeat(64), { true }) }
+        assertNull(s.pinnedMldsa(fresh))
+        // It is written down and read back by a new store.
+        assertEquals(mldsaA, store().pinnedMldsa(alice))
+    }
+
+    @Test
+    fun `two records of one contact keep one ML-DSA key, or none when they disagree`() {
+        fun rec(mldsa: String?) = JSONObject().apply {
+            put("signing", signA); put("sharing", shareA); put("pinned_at", 5L); mldsa?.let { put("mldsa", it) }
+        }
+        fun folded(a: String?, b: String?) = SenderKeyPinStore.fold(
+            JSONObject().put(alice, rec(a)), JSONObject().put(alice.uppercase(), rec(b)),
+        ).pins[alice]!!.mldsaPubHex
+        assertEquals(mldsaA, folded(mldsaA, null))
+        assertEquals(mldsaA, folded(null, mldsaA.uppercase()))
+        assertNull(folded(mldsaA, mldsaB))
+        assertNull(folded("ee", null))
+    }
+
+    // ── The X-Wing key the same statement named (the account's key statements) ──
+
+    private val kemA = "c".repeat(2432)
+    private val kemB = "d".repeat(2432)
+
+    @Test
+    fun `the X-Wing key is pinned with the ML-DSA key, never replaced, and seals go only to it`() {
+        val s = store()
+        s.pin(alice, signA, shareA)
+        assertTrue("none pinned: the KEM statement decides", s.allowSealToKem(alice, kemB))
+        assertEquals(SenderKeyPinStore.MlDsaPinState.NewPinning, s.pinMldsa(alice, signA, shareA, mldsaA, { true }, kemPubHex = kemA))
+        assertEquals(kemA, s.pinnedKem(alice))
+        assertEquals(SenderKeyPinStore.MlDsaPinState.Matched, s.pinMldsa(alice, signA, shareA, mldsaA, { true }, kemPubHex = kemA.uppercase()))
+        assertEquals("another beside the same ML-DSA key", SenderKeyPinStore.MlDsaPinState.Changed,
+            s.pinMldsa(alice, signA, shareA, mldsaA, { true }, kemPubHex = kemB))
+        assertEquals(kemA, s.pinnedKem(alice))
+        assertTrue(s.allowSealToKem(alice, kemA.uppercase()))
+        assertFalse(s.allowSealToKem(alice, kemB))
+        assertThrows(IllegalStateException::class.java) { s.pinMldsa(alice, signA, shareA, mldsaA, { true }, kemPubHex = "c".repeat(64)) }
+        // Written down and read back by a new store.
+        assertEquals(kemA, store().pinnedKem(alice))
+    }
+
+    @Test
+    fun `a pin from before gains the X-Wing key when the statement is seen again`() {
+        val s = store()
+        s.pin(alice, signA, shareA)
+        assertEquals(SenderKeyPinStore.MlDsaPinState.NewPinning, s.pinMldsa(alice, signA, shareA, mldsaA, { true }))
+        assertNull(s.pinnedKem(alice))
+        assertEquals(SenderKeyPinStore.MlDsaPinState.Matched, s.pinMldsa(alice, signA, shareA, mldsaA, { true }, kemPubHex = kemA))
+        assertEquals(kemA, s.pinnedKem(alice))
+    }
+
+    @Test
+    fun `two records keep the X-Wing key only beside one ML-DSA key, and none when they disagree`() {
+        fun rec(mldsa: String?, kem: String?) = JSONObject().apply {
+            put("signing", signA); put("sharing", shareA); put("pinned_at", 5L)
+            mldsa?.let { put("mldsa", it) }; kem?.let { put("kem", it) }
+        }
+        fun folded(a: Pair<String?, String?>, b: Pair<String?, String?>) = SenderKeyPinStore.fold(
+            JSONObject().put(alice, rec(a.first, a.second)), JSONObject().put(alice.uppercase(), rec(b.first, b.second)),
+        ).pins[alice]!!.kemPubHex
+        assertEquals(kemA, folded(mldsaA to kemA, mldsaA to null))
+        assertEquals(kemA, folded(mldsaA to null, mldsaA to kemA.uppercase()))
+        assertNull(folded(mldsaA to kemA, mldsaA to kemB))
+        assertNull(folded(mldsaA to kemA, mldsaB to kemA))
+        assertNull("no ML-DSA key beside it", folded(null to kemA, null to null))
+    }
 }
+

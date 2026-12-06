@@ -52,6 +52,26 @@ interface NoteCrypto {
     /** Derive our hex-encoded X25519 public key from the 32-byte private scalar. */
     fun deriveSharingPublicKey(privateKey: ByteArray): String?
 
+    /**
+     * Post-quantum writer: [contentKey] sealed to the recipient's X-Wing key, beside the
+     * classical sealed box, and signed with [signingSeed] (collab sealNoteShareContentKey): the
+     * seal (base64) and its signature (hex). Only to a key whose account statement verifies
+     * under [recipientSigningHex], the signing key pinned here for the recipient, naming
+     * [recipientSharingHex]; null otherwise, and the box goes alone.
+     */
+    fun sealNoteShareContentKey(
+        contentKey: ByteArray,
+        itemId: String,
+        generation: UInt,
+        senderUserId: String,
+        recipientUserId: String,
+        recipientSharingHex: String,
+        recipientSigningHex: String,
+        recipientKemHex: String,
+        kemStatementSignatureHex: String,
+        signingSeed: ByteArray,
+    ): Pair<String, String>? = null
+
     /** Sign a note share-invite wrap. Returns a 128-char lowercase hex
      *  Ed25519 signature, or null if signing isn't available right now
      *  (no signing seed loaded, malformed inputs). [signingSeed] is the
@@ -122,21 +142,25 @@ data class WrapVerify(val verified: Boolean, val effectiveGeneration: UInt)
 object DefaultNoteCrypto : NoteCrypto {
     override fun generateContentKey(): ByteArray = uniffi.collab.generateContentKey()
 
+    // Under v2 once the account reads it (VaultV2.forWrite), else under the key given.
     override fun wrapWithVault(contentKey: ByteArray, vaultKey: ByteArray): WrappedKeyPair {
-        val w = uniffi.collab.wrapWithVault(contentKey, vaultKey)
+        val w = uniffi.collab.wrapWithVault(contentKey, VaultV2.forWrite(vaultKey))
         return WrappedKeyPair(w.wrappedKeyB64, w.nonceB64)
     }
 
+    // Under the current vault key, then under its v2 (post-quantum reader, VaultV2).
     override fun unwrapWithVault(wrappedKeyB64: String, nonceB64: String, vaultKey: ByteArray): ByteArray? =
-        uniffi.collab.unwrapWithVault(wrappedKeyB64, nonceB64, vaultKey)
+        VaultV2.open(vaultKey) { uniffi.collab.unwrapWithVault(wrappedKeyB64, nonceB64, it) }
 
     override fun encryptNoteWithContentKey(plaintext: String, contentKey: ByteArray): NotePayload {
         val c = uniffi.collab.encryptNoteWithContentKey(plaintext, contentKey)
         return NotePayload(c.nonceB64, c.ciphertextB64)
     }
 
+    // The account's metadata item is sealed with the vault key itself: when [contentKey] is the
+    // current vault key, its v2 is tried next (VaultV2); a content key never matches it.
     override fun decryptNoteWithContentKey(nonceB64: String, ciphertextB64: String, contentKey: ByteArray): String? =
-        uniffi.collab.decryptNoteWithContentKey(nonceB64, ciphertextB64, contentKey)
+        VaultV2.open(contentKey) { uniffi.collab.decryptNoteWithContentKey(nonceB64, ciphertextB64, it) }
 
     override fun encryptNoteWithContentKeyV2(plaintext: String, contentKey: ByteArray, itemId: String): NotePayload {
         val c = uniffi.collab.encryptNoteWithContentKeyV2(plaintext, contentKey, itemId)
@@ -148,6 +172,24 @@ object DefaultNoteCrypto : NoteCrypto {
 
     override fun sealForRecipient(contentKey: ByteArray, recipientPublicKey: String): String =
         uniffi.collab.sealForRecipient(contentKey, recipientPublicKey)
+
+    override fun sealNoteShareContentKey(
+        contentKey: ByteArray,
+        itemId: String,
+        generation: UInt,
+        senderUserId: String,
+        recipientUserId: String,
+        recipientSharingHex: String,
+        recipientSigningHex: String,
+        recipientKemHex: String,
+        kemStatementSignatureHex: String,
+        signingSeed: ByteArray,
+    ): Pair<String, String>? = runCatching {
+        uniffi.collab.sealNoteShareContentKey(
+            contentKey, itemId, generation, senderUserId, recipientUserId,
+            recipientSharingHex, recipientSigningHex, recipientKemHex, kemStatementSignatureHex, signingSeed,
+        )
+    }.getOrNull()?.let { it.pqWrappedKeyB64 to it.pqWrapSignatureHex }
 
     override fun openSeal(wrappedB64: String, privateKey: ByteArray): ByteArray? =
         uniffi.collab.openSeal(wrappedB64, privateKey)

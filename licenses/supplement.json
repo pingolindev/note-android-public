@@ -64,6 +64,11 @@
       "license": "Android Software Development Kit License",
       "license_url": "https://developer.android.com/studio/terms",
       "note": "Proprietary Firebase interop shim."
+    },
+    "com.google.mlkit": {
+      "license": "ML Kit Terms of Service",
+      "license_url": "https://developers.google.com/ml-kit/terms",
+      "note": "Google ML Kit client library, under the document scanner (gms builds only). Proprietary; under Google's ML Kit terms, not an OSS licence."
     }
   },
   "embedded": {
