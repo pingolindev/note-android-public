@@ -20,6 +20,7 @@ package com.pingolin.note.ui.settings
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +67,26 @@ class OpenSourceLicensesAssetTest {
             html.length > 50_000,
         )
         assertTrue(html.contains("<title>Open source licenses</title>"))
+    }
+
+    /**
+     * The web editor bundled in the APK writes its own list (note
+     * ui/vite-licenses.ts); this document links it, and the screen opens that
+     * link in place, as it does no other page of the APK.
+     */
+    @Test
+    fun `the web editor's own list is linked and opens in place`() {
+        val html = notices()
+        assertTrue(
+            "the notices do not link the web editor's list",
+            html.contains("href=\"${LicensesFragment.WEB_EDITOR_LICENSES_URL}\""),
+        )
+        assertTrue(LicensesFragment.opensInPlace(LicensesFragment.WEB_EDITOR_LICENSES_URL))
+        assertTrue(LicensesFragment.opensInPlace("${LicensesFragment.WEB_EDITOR_LICENSES_URL}#t3"))
+        assertTrue(LicensesFragment.opensInPlace("file:///android_asset/${LicensesFragment.ASSET_FILE}"))
+        assertFalse(LicensesFragment.opensInPlace("file:///android_asset/webapp/index.html"))
+        assertFalse(LicensesFragment.opensInPlace("https://github.com/codemirror/view"))
+        assertFalse(LicensesFragment.opensInPlace("file:///android_asset/webapp/licenses.html/../index.html"))
     }
 
     /**

@@ -38,6 +38,8 @@ class AccountTrustTidy @Inject constructor(
     private val emails: AccountEmailStore,
     /** The web page's own kept trust, which the app holds for it. */
     private val keptWebTrust: KeptWebTrustStore,
+    /** The per-item ML-DSA anchors (signature pairs required on Note's shares). */
+    private val anchors: SharePairsAnchorStore,
 ) {
 
     /**
@@ -65,7 +67,7 @@ class AccountTrustTidy @Inject constructor(
      *  Each store on its own: one that can't be written doesn't keep the others. */
     fun erase(accountId: String) {
         val id = AccountIds.canonical(accountId) ?: return
-        for (forget in listOf(pins::forget, floors::forget, retained::forget, keptWebTrust::forget, emails::forget)) {
+        for (forget in listOf(pins::forget, floors::forget, retained::forget, keptWebTrust::forget, anchors::forget, emails::forget)) {
             runCatching { forget(id) }
                 .onFailure { android.util.Log.w(TAG, "An erased account's store wasn't cleared: ${it.message}") }
         }
@@ -77,6 +79,7 @@ class AccountTrustTidy @Inject constructor(
         floors.forget(id)
         retained.forget(id)
         keptWebTrust.forget(id)
+        anchors.forget(id)
         emails.forget(id)
     }
 

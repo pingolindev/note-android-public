@@ -115,10 +115,7 @@ was installed. The flavour decides which `PlayIntegrityManager` (`src/gms` or
 libre pair reports the capability as unavailable. `MainSourceSetIsGoogleFreeTest`
 fails the build if a Google reference reappears in `src/main`.
 
-The `.libre` application-id suffix lets both APKs sit on one device. It also
-means a libre build's application ID is not in the `assetlinks.json` served by
-the auth host, so the https verify-email App Link will not autoVerify there
-until it is added.
+The `.libre` application-id suffix lets both APKs sit on one device.
 
 `release` is minified with R8. A release build without signing material
 configured produces an unsigned APK rather than failing. See the comment above

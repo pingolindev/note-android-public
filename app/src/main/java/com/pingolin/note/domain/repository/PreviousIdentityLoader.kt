@@ -76,6 +76,18 @@ class PreviousIdentityLoader @Inject constructor(
     @Volatile
     private var held: List<SealedPreviousIdentity> = emptyList()
 
+    /** The roots' seals taken in so far, as [held] is for the private keys: every import passes
+     *  the union, so an empty or stale answer never takes one away. */
+    @Volatile
+    private var heldRoots: List<SealedPreviousIdentity> = emptyList()
+
+    /** What one fetch brought: each identity's private-key seal, and its root's (post-quantum:
+     *  its Note vault key v2). */
+    private data class Fetched(val keys: List<SealedPreviousIdentity>, val roots: List<SealedPreviousIdentity>) {
+        fun isEmpty() = keys.isEmpty() && roots.isEmpty()
+        val size get() = keys.size + roots.size
+    }
+
     /** Makes "is this still the same account?" and the SDK import one step, so a
      *  [reset] cannot slip between them. Held only for the local import, never
      *  across the network. */
@@ -148,7 +160,7 @@ class PreviousIdentityLoader @Inject constructor(
         val before = vaultKeys().size
         try {
             val sealed = fetchSealed()
-            if (sealed.isEmpty() && held.isEmpty()) {
+            if (sealed.isEmpty() && held.isEmpty() && heldRoots.isEmpty()) {
                 latchIfSameAccount(gen)
                 return@withLock false
             }
@@ -162,12 +174,17 @@ class PreviousIdentityLoader @Inject constructor(
         }
     }
 
-    private suspend fun fetchSealed(): List<SealedPreviousIdentity> =
-        authApi.getPreviousIdentities().body()?.data?.identities.orEmpty().mapNotNull { row ->
-            row.appSealedPrivateKey?.let {
-                SealedPreviousIdentity(nonce = it.nonce, ciphertext = it.ciphertext)
-            }
-        }
+    private suspend fun fetchSealed(): Fetched {
+        val rows = authApi.getPreviousIdentities().body()?.data?.identities.orEmpty()
+        return Fetched(
+            keys = rows.mapNotNull { row ->
+                row.appSealedPrivateKey?.let { SealedPreviousIdentity(nonce = it.nonce, ciphertext = it.ciphertext) }
+            },
+            roots = rows.mapNotNull { row ->
+                row.appSealedPqRoot?.let { SealedPreviousIdentity(nonce = it.nonce, ciphertext = it.ciphertext) }
+            },
+        )
+    }
 
     /**
      * Latch, unless the account changed under us while we were on the network.
@@ -210,15 +227,15 @@ class PreviousIdentityLoader @Inject constructor(
      * would put a second copy of the key at rest on a different backend with its
      * own lifetime and its own wipe.
      */
-    private fun importWithCurrentKey(sealed: List<SealedPreviousIdentity>, gen: Long): Int? =
+    private fun importWithCurrentKey(sealed: Fetched, gen: Long): Int? =
         synchronized(importLock) {
             // [gen] was taken BEFORE the fetch. A sign-out or
             // account switch since then means these blobs are the
             // departed account's: import nothing and keep nothing
             // (the rule for every key load that awaits the network).
             if (generation.get() != gen) return@synchronized null
-            val union = (held + sealed).distinct()
-            val imported = try {
+            val union = (held + sealed.keys).distinct()
+            val imported = if (union.isEmpty()) 0 else try {
                 cryptoManager.importPreviousIdentities(union).toInt()
             } catch (e: MobileException.KeyNotFound) {
                 val persisted = sessionManager.getSharingPrivateKey() ?: throw e
@@ -226,8 +243,38 @@ class PreviousIdentityLoader @Inject constructor(
                 cryptoManager.importPreviousIdentities(union).toInt()
             }
             held = union
-            imported
+            val roots = (heldRoots + sealed.roots).distinct()
+            val rootsOpened = importRoots(roots)
+            heldRoots = roots
+            imported + rootsOpened
         }
+
+    /**
+     * Each recovered identity's root (post-quantum): the SDK opens it with this account's
+     * root and adds the identity's Note vault key v2 to [vaultKeys], for what it wrote
+     * under v2, which its private key cannot open. The root is put back in the SDK's slot
+     * from [SessionManager] when a restart left it empty, as the private key is above.
+     * Without roots, or without this account's root, it is 0 and never a failure: the
+     * private keys stand on their own.
+     */
+    private fun importRoots(roots: List<SealedPreviousIdentity>): Int {
+        if (roots.isEmpty()) return 0
+        return try {
+            cryptoManager.importPreviousIdentityRoots(roots).toInt()
+        } catch (e: MobileException.KeyNotFound) {
+            val persisted = sessionManager.getPqRoot() ?: return 0
+            try {
+                cryptoManager.importPqRoot(persisted)
+                cryptoManager.importPreviousIdentityRoots(roots).toInt()
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "previous identities: roots not opened: ${e.message}")
+                0
+            }
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "previous identities: roots not opened: ${e.message}")
+            0
+        }
+    }
 
     /**
      * Vault keys for each recovered era, newest first. Tried only AFTER the
@@ -255,6 +302,7 @@ class PreviousIdentityLoader @Inject constructor(
             generation.incrementAndGet()
             loaded = false
             held = emptyList()
+            heldRoots = emptyList()
         }
     }
 

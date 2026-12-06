@@ -114,10 +114,11 @@ class PendingShareStore @Inject constructor(
         presence.edit().putBoolean(KEY_PRESENT, present).commit()
     }
 
-    data class Draft(val title: String, val body: String)
+    /** [batch]: files shared with it, kept by SharedInStore (the id only; the files stay there). */
+    data class Draft(val title: String, val body: String, val batch: String? = null)
 
     /** Replace any held draft with this one. Latest share wins. */
-    fun save(title: String, body: String) {
+    fun save(title: String, body: String, batch: String? = null) {
         // Marker FIRST. If the process dies between these two writes the marker
         // is true and the store is empty: one wasted open, nothing lost. The
         // other order could lose the draft.
@@ -125,6 +126,7 @@ class PendingShareStore @Inject constructor(
         prefs.edit()
             .putString(KEY_TITLE, title)
             .putString(KEY_BODY, body)
+            .putString(KEY_BATCH, batch)
             .putLong(KEY_AT, System.currentTimeMillis())
             .commit()
     }
@@ -148,10 +150,11 @@ class PendingShareStore @Inject constructor(
         }
         val title = prefs.getString(KEY_TITLE, null).orEmpty()
         val body = prefs.getString(KEY_BODY, null).orEmpty()
+        val batch = prefs.getString(KEY_BATCH, null)
         clear()
         if (nowMs - at !in 0..TTL_MS) return null
-        if (title.isEmpty() && body.isEmpty()) return null
-        return Draft(title, body)
+        if (title.isEmpty() && body.isEmpty() && batch == null) return null
+        return Draft(title, body, batch)
     }
 
     /** True when a share is waiting, for copy on the sign-in screen. Non-destructive. */
@@ -176,6 +179,7 @@ class PendingShareStore @Inject constructor(
 
         private const val KEY_TITLE = "title"
         private const val KEY_BODY = "body"
+        private const val KEY_BATCH = "shared_batch"
         private const val KEY_AT = "saved_at_ms"
 
         /** The app's ordinary plain prefs, already open by the time this runs

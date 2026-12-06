@@ -176,4 +176,20 @@ class WebAppDeviceStateTest {
         val js = WebAppDeviceState.buildScript(base, "https://note.pingolindev.com", onLoad = false)
         assertTrue(js.contains("pingolin-device-changed"))
     }
+
+    @Test
+    fun `no scanner, no scanner row`() {
+        assertFalse(rows(base).containsKey("scanner"))
+    }
+
+    @Test
+    fun `the scanner row says whether Google's scanner is allowed, and its section is known`() {
+        assertEquals("Allowed", rows(base.copy(scanner = true))["scanner"])
+        assertEquals("Not allowed", rows(base.copy(scanner = false))["scanner"])
+        assertEquals(WebAppDeviceState.SECTION_SCANNER, sections(base.copy(scanner = false))["scanner"])
+        val snapshot = WebAppDeviceState.snapshot(base.copy(scanner = true))
+        assertEquals(WebAppDeviceState.SECTION_SCANNER, snapshot.getJSONObject("sections").getString("scanner"))
+        val ids = (0 until snapshot.getJSONArray("rows").length()).map { snapshot.getJSONArray("rows").getJSONObject(it).getString("id") }
+        assertEquals("after push, before about", listOf("security", "push", "scanner", "about", "diagnostics", "account"), ids)
+    }
 }

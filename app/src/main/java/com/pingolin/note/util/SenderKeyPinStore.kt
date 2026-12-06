@@ -78,6 +78,14 @@ class SenderKeyPinStore internal constructor(
         val sharingPubHex: String?,
         /** Unix seconds of the first (TOFU) pin. */
         val pinnedAt: Long,
+        /** The contact's ML-DSA-65 public key (hex, 1952 bytes), pinned beside the classical keys
+         *  once their account statement verified under the pinned signing key ([pinMldsa];
+         *  post-quantum signatures). Null until then. */
+        val mldsaPubHex: String? = null,
+        /** The X-Wing public key (hex, 1216 bytes) the same account statement named, which both
+         *  its halves vouch for (the account's key statements): pinned and cleared with
+         *  [mldsaPubHex]. A share is sealed only to this key once it is pinned ([allowSealToKem]). */
+        val kemPubHex: String? = null,
     ) {
         /** Two records with different keys were found for this counterparty ([fold]): it reads as
          *  changed for any key, and is never matched and never a first contact. */
@@ -86,6 +94,10 @@ class SenderKeyPinStore internal constructor(
 
     /** Outcome of a [pin] call. */
     enum class PinState { NewPinning, Matched, ChangedSharing, ChangedSigning, ChangedBoth }
+
+    /** Outcome of a [pinMldsa] call: a first key pinned, the pinned one matched, or another
+     *  refused (the pinned key stays; no legitimate change keeps the classical keys). */
+    enum class MlDsaPinState { NewPinning, Matched, Changed }
 
 
     /** Opened on first use. `lazy` rethrows an open that failed and tries again next time. */
@@ -171,6 +183,8 @@ class SenderKeyPinStore internal constructor(
             o.put(FIELD_SIGNING, v.signingPubHex)
             v.sharingPubHex?.let { o.put(FIELD_SHARING, it) }
             o.put(FIELD_PINNED_AT, v.pinnedAt)
+            v.mldsaPubHex?.let { o.put(FIELD_MLDSA, it) }
+            v.kemPubHex?.let { o.put(FIELD_KEM, it) }
             root.put(k, o)
         }
         return root.toString()
@@ -295,6 +309,94 @@ class SenderKeyPinStore internal constructor(
     }
 
     /**
+     * Pin a contact's ML-DSA key beside their classical keys (post-quantum signatures), from
+     * the account statement `/users/public-keys` passed through with include_mldsa. The rule
+     * the SDK, Track and Note web follow:
+     *
+     * - Taken only beside this contact's pin holding the keys served (the signing key, and the
+     *   sharing key when the pin has one; never a conflict), and only when [statementVerifies]
+     *   says yes for the PINNED signing key. Otherwise [IllegalStateException], nothing pinned.
+     * - No ML-DSA key pinned: [MlDsaPinState.NewPinning]. The one pinned: [MlDsaPinState.Matched].
+     *   Another: [MlDsaPinState.Changed], refused, and the pinned key stays.
+     */
+    @Synchronized
+    fun pinMldsa(
+        ownerId: String,
+        signingPubHex: String,
+        sharingPubHex: String,
+        mldsaPubHex: String,
+        statementVerifies: (pinnedSigningHex: String) -> Boolean,
+        forAccount: String? = null,
+        /** The X-Wing key the same statement names (the account's key statements): pinned
+         *  with the ML-DSA key; another beside the same ML-DSA key is [MlDsaPinState.Changed]. */
+        kemPubHex: String? = null,
+    ): MlDsaPinState {
+        val key = AccountIds.parse(ownerId)
+        val uid = accountFor(forAccount)
+        ensureLoaded(uid)
+        val pin = pins[key] ?: throw IllegalStateException("the contact is not pinned: nothing is pinned beside them")
+        val rests = !pin.isConflict && pin.signingPubHex.equals(signingPubHex, ignoreCase = true) &&
+            (pin.sharingPubHex == null || pin.sharingPubHex.equals(sharingPubHex, ignoreCase = true))
+        if (!rests) throw IllegalStateException("the keys served differ from the pinned ones: nothing is pinned beside them")
+        val mldsa = mldsaOf(mldsaPubHex) ?: throw IllegalStateException("not an ML-DSA-65 key")
+        val kem = kemPubHex?.let { kemOf(it) ?: throw IllegalStateException("not an X-Wing key") }
+        if (!statementVerifies(pin.signingPubHex)) throw IllegalStateException("the account statement does not verify for the pinned keys")
+        return when (pin.mldsaPubHex) {
+            null -> {
+                pins[key] = pin.copy(mldsaPubHex = mldsa, kemPubHex = kem)
+                if (uid != null) persist(uid)
+                MlDsaPinState.NewPinning
+            }
+            // Both keys come from the account's root: another X-Wing key beside the same ML-DSA
+            // key is refused like another ML-DSA key, and one not pinned yet is pinned now.
+            mldsa -> when {
+                kem == null || pin.kemPubHex == kem -> MlDsaPinState.Matched
+                pin.kemPubHex == null -> {
+                    pins[key] = pin.copy(kemPubHex = kem)
+                    if (uid != null) persist(uid)
+                    MlDsaPinState.Matched
+                }
+                else -> MlDsaPinState.Changed
+            }
+            else -> MlDsaPinState.Changed
+        }
+    }
+
+    /** The X-Wing key (hex) a contact's account statement named when their ML-DSA key was pinned, or null. */
+    @Synchronized
+    fun pinnedKem(ownerId: String, forAccount: String? = null): String? {
+        val key = AccountIds.parse(ownerId)
+        ensureLoaded(accountFor(forAccount))
+        return pins[key]?.takeUnless { it.isConflict }?.kemPubHex
+    }
+
+    /**
+     * The account's key statements: whether a share may be sealed to [kemHex] for
+     * [ownerId]. Once their account statement, signed by both halves, named an X-Wing key here,
+     * only that key; the KEM statement the sealer checks is Ed25519 alone. Pins that can't be
+     * read refuse.
+     */
+    @Synchronized
+    fun allowSealToKem(ownerId: String, kemHex: String, forAccount: String? = null): Boolean {
+        val pinned = try {
+            pinnedKem(ownerId, forAccount)
+        } catch (e: Exception) {
+            return false
+        } ?: return true
+        if (pinned.equals(kemHex, ignoreCase = true)) return true
+        android.util.Log.w(TAG, "the recipient's X-Wing key is not the one their account statement named; no seal")
+        return false
+    }
+
+    /** The ML-DSA key (hex) pinned for a contact, or null. Readers verify their ML-DSA signatures under it only. */
+    @Synchronized
+    fun pinnedMldsa(ownerId: String, forAccount: String? = null): String? {
+        val key = AccountIds.parse(ownerId)
+        ensureLoaded(accountFor(forAccount))
+        return pins[key]?.takeUnless { it.isConflict }?.mldsaPubHex
+    }
+
+    /**
      * SEND-SIDE gate (TOFU). Decide whether it's safe to seal a content key to
      * [recipientUserId] under the directory-returned [sharingPubHex]. E2EE /
      * blindness-critical and symmetric with the receive-side [pin] check: a
@@ -414,6 +516,16 @@ class SenderKeyPinStore internal constructor(
         private const val KEY_PINS = "sender_pins"
         private const val FIELD_SIGNING = "signing"
         private const val FIELD_SHARING = "sharing"
+        private const val FIELD_MLDSA = "mldsa"
+        private const val FIELD_KEM = "kem"
+
+        /** An X-Wing key as it is kept: 2432 hex characters, lower case; anything else is none. */
+        internal fun kemOf(hex: String?): String? =
+            hex?.takeIf { it.length == 2432 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }?.lowercase()
+
+        /** An ML-DSA key as it is kept: 3904 hex characters, lower case; anything else is none. */
+        internal fun mldsaOf(hex: String?): String? =
+            hex?.takeIf { it.length == 3904 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }?.lowercase()
         private const val FIELD_PINNED_AT = "pinnedAt"
 
         /** Both keys of a conflict ([PinRecord.isConflict]). No real key is all zero, so an
@@ -446,10 +558,14 @@ class SenderKeyPinStore internal constructor(
                         continue
                     }
                     if (id != k) changed = true
+                    val mldsa = mldsaOf(o.optString(FIELD_MLDSA, ""))
                     val record = PinRecord(
                         signingPubHex = signing,
                         sharingPubHex = o.optString(FIELD_SHARING, "").takeIf { it.isNotEmpty() },
                         pinnedAt = o.optLong(FIELD_PINNED_AT, 0L),
+                        mldsaPubHex = mldsa,
+                        // The X-Wing key goes only with the ML-DSA key it was pinned beside.
+                        kemPubHex = if (mldsa != null) kemOf(o.optString(FIELD_KEM, "")) else null,
                     )
                     val held = out[id]
                     if (held != null) changed = true
@@ -466,7 +582,14 @@ class SenderKeyPinStore internal constructor(
             val sameSharing = a.sharingPubHex == null || b.sharingPubHex == null ||
                 a.sharingPubHex.equals(b.sharingPubHex, ignoreCase = true)
             return if (sameSigning && sameSharing) {
-                PinRecord(a.signingPubHex, a.sharingPubHex ?: b.sharingPubHex, first)
+                // One ML-DSA key from the two, or none when they disagree: it is pinned again
+                // from the contact's statement, which only their signing key signs.
+                val mldsa = if (a.mldsaPubHex != null && b.mldsaPubHex != null && a.mldsaPubHex != b.mldsaPubHex) null
+                else a.mldsaPubHex ?: b.mldsaPubHex
+                // The X-Wing key named beside it goes with it: none without it, none when they disagree.
+                val kem = if (mldsa == null || (a.kemPubHex != null && b.kemPubHex != null && a.kemPubHex != b.kemPubHex)) null
+                else a.kemPubHex ?: b.kemPubHex
+                PinRecord(a.signingPubHex, a.sharingPubHex ?: b.sharingPubHex, first, mldsa, kem)
             } else {
                 PinRecord(CONFLICT_KEY_HEX, CONFLICT_KEY_HEX, first)
             }

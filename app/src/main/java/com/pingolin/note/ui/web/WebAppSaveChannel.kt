@@ -28,15 +28,20 @@ import android.util.Base64
 import android.util.Log
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
 
 /**
  * The shell side of the page's `shellSave()`: an origin-scoped
@@ -45,9 +50,24 @@ import java.io.File
  *
  * Exists because the WebView's other exits are all dead ends for a `blob:`
  * URL: `<a download>` is inert (no download UI) and DownloadManager cannot
- * fetch the scheme. Without it attachment Download and the backup export
- * would silently do nothing in the app. The page decrypts and posts
- * `{filename, mimeType, dataBase64}`; this decodes and writes it.
+ * fetch the scheme. Without it, attachment Download and the backup export
+ * would silently do nothing in the app. The page decrypts the file and posts
+ * it here, in one of two ways (lib/shellSave.ts in the page):
+ *
+ * - IN PARTS (`begin`, `part` after `part`, `end`, each answered through the
+ *   listener's reply proxy before the page sends the next): [SaveAssembly]
+ *   puts the file together in the cache, and `end` writes it into Downloads
+ *   and answers whether that worked. One part is on the bridge at a time, so a
+ *   100 MB video never crosses as one 133 MB string. The page takes this way
+ *   when the shell marker sets `window.__pingolinSaveParts`.
+ * - ONE MESSAGE, `{filename, mimeType, dataBase64}`, unanswered: the page's
+ *   way before parts, kept for it, and capped there at 18 MB.
+ *
+ * The same channel hands the page the files shared INTO the app
+ * (`shared-list`, `shared-part`, `shared-done`), which MainActivity kept in
+ * [SharedInStore]; the marker's `window.__pingolinSharedIn` says so.
+ *
+ * Messages are handled one at a time, in the order the page posted them.
  *
  * CAPTURES THE APPLICATION CONTEXT ONLY, deliberately. The listener is
  * registered per-WebView (a once-per-WebView latch, exactly like the
@@ -69,6 +89,9 @@ class WebAppSaveChannel(context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val assembly = SaveAssembly(File(appContext.cacheDir, "shell-save"))
+    private val sharedIn = SharedInStore(File(appContext.filesDir, "shared-in"))
+    private val inbox = Channel<Pair<String, JavaScriptReplyProxy>>(Channel.UNLIMITED)
 
     /** @return true when the listener is registered; the caller latches on that. */
     fun register(web: WebView, origin: String): Boolean {
@@ -76,8 +99,21 @@ class WebAppSaveChannel(context: Context) {
             Log.w(TAG, "WebMessageListener unsupported; in-app save stays disabled")
             return false
         }
+        // The one consumer: messages are handled in the order they came.
+        scope.launch {
+            assembly.clearLeftovers()
+            for ((payload, reply) in inbox) {
+                try {
+                    handle(payload, reply)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "save message failed", e)
+                }
+            }
+        }
         WebViewCompat.addWebMessageListener(web, "pingolinSave", setOf(origin)) {
-                _, message, sourceOrigin, isMainFrame, _ ->
+                _, message, sourceOrigin, isMainFrame, replyProxy ->
             if (!accepts("${sourceOrigin.scheme}://${sourceOrigin.authority}", isMainFrame, origin)) {
                 Log.w(TAG, "message refused: not the note origin's main frame")
                 return@addWebMessageListener
@@ -85,12 +121,10 @@ class WebAppSaveChannel(context: Context) {
             val payload = message.data ?: return@addWebMessageListener
             // Entry log at WARN (R8 strips i/d): "did the page's postMessage
             // actually cross the bridge" is the question every dead-save
-            // debug session starts with.
-            Log.w(TAG, "message received: ${payload.length} chars")
-            scope.launch { runCatching { save(payload) }.onFailure {
-                Log.w(TAG, "shell save failed", it)
-                toast("Couldn't save the file")
-            } }
+            // debug session starts with. Not for every part of a file in
+            // parts: its begin and end say it.
+            if (!payload.startsWith(PART_PREFIX)) Log.w(TAG, "message received: ${payload.length} chars")
+            inbox.trySend(payload to replyProxy)
         }
         // WARN, not INFO: R8 strips Log.i in release, and this line is the
         // only shell-side proof the listener exists when diagnosing a dead
@@ -99,24 +133,130 @@ class WebAppSaveChannel(context: Context) {
         return true
     }
 
-    private suspend fun save(payload: String) {
-        val obj = JSONObject(payload)
-        val rawName = obj.optString("filename").ifBlank { "download" }
-        // The page names the file; WE put that name on the filesystem. Strip
-        // separators and traversal so a hostile-looking name cannot escape
-        // Downloads, and cap the length MediaStore would reject anyway.
-        val filename = rawName
-            // Colon included: the emulated-FAT volume rejects it,
-            // so a name like "image:297" (a documentsui id that
-            // ended up as a filename) makes the MediaStore insert
-            // throw.
-            .replace(Regex("[/\\\\: ]"), "_")
-            .removePrefix(".")
-            .take(120)
-            .ifBlank { "download" }
+    private suspend fun handle(payload: String, reply: JavaScriptReplyProxy) {
+        val obj = runCatching { JSONObject(payload) }.getOrNull()
+        if (obj == null) {
+            Log.w(TAG, "message refused: not JSON")
+            return
+        }
+        val op = obj.optString("op")
+        if (op.isEmpty()) {
+            // One message, unanswered: nothing tells the page, so say it here.
+            runCatching { saveWhole(obj) }.onFailure {
+                Log.w(TAG, "shell save failed", it)
+                toast("Couldn't save the file")
+            }
+            return
+        }
+        val id = obj.optString("id")
+        when (op) {
+            "begin" -> {
+                val size = obj.optLong("size", -1)
+                val parts = obj.optInt("parts", 0)
+                val mime = obj.optString("mimeType").ifBlank { "application/octet-stream" }
+                val ok = assembly.begin(id, safeName(obj.optString("filename")), mime, size, parts)
+                Log.w(TAG, "save in parts: $size B in $parts parts, ${if (ok) "taken" else "refused"}")
+                answer(reply, id, op, null, ok)
+            }
+            "part" -> {
+                val index = obj.optInt("index", -1)
+                val bytes = runCatching { Base64.decode(obj.optString("dataBase64"), Base64.DEFAULT) }.getOrNull()
+                val ok = bytes != null && assembly.part(id, index, bytes)
+                if (!ok) Log.w(TAG, "save in parts: part $index refused")
+                answer(reply, id, op, index, ok)
+            }
+            "end" -> {
+                val done = assembly.end(id)
+                val ok = done != null && runCatching {
+                    done.file.inputStream().use { input ->
+                        writeToDownloads(done.filename, done.mimeType, done.size) { input.copyTo(it) }
+                    }
+                }.onFailure { Log.w(TAG, "shell save failed", it) }.isSuccess
+                done?.file?.delete()
+                // The page says a failure in the note; the shell says the save.
+                if (ok && done != null) {
+                    Log.w(TAG, "saved ${done.filename} (${done.size} B) to Downloads")
+                    toast("Saved ${done.filename} to Downloads")
+                } else {
+                    Log.w(TAG, "save in parts: not saved")
+                }
+                answer(reply, id, op, null, ok)
+            }
+            "abort" -> assembly.abort(id)
+            // Files shared into the app, read by the page (lib/shellShared.ts).
+            "shared-list" -> {
+                val entries = sharedIn.list(id)
+                Log.w(TAG, "shared files: ${entries?.size ?: "no such batch"}")
+                answer(reply, id, op, null, entries != null) { m ->
+                    val files = JSONArray()
+                    entries?.forEach { e ->
+                        files.put(JSONObject().put("name", e.name).put("type", e.type).put("size", e.size)
+                            .apply { if (e.skipped != null) put("skipped", e.skipped) })
+                    }
+                    m.put("files", files)
+                }
+            }
+            "shared-part" -> {
+                val file = obj.optInt("file", -1)
+                val index = obj.optInt("index", -1)
+                val bytes = sharedIn.part(id, file, index)
+                answer(reply, id, op, index, bytes != null) { m ->
+                    m.put("file", file)
+                    if (bytes != null) m.put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
+            }
+            "shared-done" -> {
+                sharedIn.done(id)
+                Log.w(TAG, "shared files: handed to the page")
+                answer(reply, id, op, null, true)
+            }
+            // A document scan (DocumentScanBroker), answered with the PDF's
+            // batch, read like a share. Not on the one consumer: the person
+            // may scan for minutes, and a save meanwhile must not wait.
+            "scan" -> scope.launch {
+                val result = DocumentScanBroker.scan()
+                Log.w(TAG, "scan: ${result::class.simpleName}")
+                answer(reply, id, op, null, result is ScanResult.Scanned) { m ->
+                    when (result) {
+                        is ScanResult.Scanned -> m.put("shared", result.batch)
+                        ScanResult.Cancelled -> m.put("cancelled", true)
+                        ScanResult.Failed -> Unit
+                    }
+                }
+            }
+            else -> Log.w(TAG, "message refused: unknown step")
+        }
+    }
+
+    /** The answer to one request, on the page's `pingolinSave.onmessage`. */
+    private suspend fun answer(
+        reply: JavaScriptReplyProxy,
+        id: String,
+        op: String,
+        index: Int?,
+        ok: Boolean,
+        more: (JSONObject) -> Unit = {},
+    ) {
+        val message = JSONObject().put("id", id).put("op", op).put("ok", ok)
+        if (index != null) message.put("index", index)
+        more(message)
+        withContext(Dispatchers.Main) {
+            // A page that has gone since asked: nobody to answer.
+            runCatching { reply.postMessage(message.toString()) }
+        }
+    }
+
+    private suspend fun saveWhole(obj: JSONObject) {
+        val filename = safeName(obj.optString("filename"))
         val mime = obj.optString("mimeType").ifBlank { "application/octet-stream" }
         val bytes = Base64.decode(obj.getString("dataBase64"), Base64.DEFAULT)
+        writeToDownloads(filename, mime, bytes.size.toLong()) { it.write(bytes) }
+        Log.w(TAG, "saved $filename (${bytes.size} B) to Downloads")
+        toast("Saved $filename to Downloads")
+    }
 
+    /** Write a file into Downloads; [write] fills it. Throws when it could not. */
+    private fun writeToDownloads(filename: String, mime: String, size: Long, write: (OutputStream) -> Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
@@ -129,8 +269,14 @@ class WebAppSaveChannel(context: Context) {
                 MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 values,
             ) ?: error("MediaStore refused the insert")
-            resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                ?: error("no output stream for $uri")
+            try {
+                resolver.openOutputStream(uri)?.use(write)
+                    ?: error("no output stream for $uri")
+            } catch (e: Throwable) {
+                // A half-written file must not stay in Downloads.
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -141,15 +287,13 @@ class WebAppSaveChannel(context: Context) {
             val dir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                 ?: error("no external files dir")
             val out = File(dir, filename)
-            out.writeBytes(bytes)
+            out.outputStream().use(write)
             @Suppress("DEPRECATION")
             (appContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager)
                 .addCompletedDownload(
-                    filename, filename, true, mime, out.absolutePath, bytes.size.toLong(), true,
+                    filename, filename, true, mime, out.absolutePath, size, true,
                 )
         }
-        Log.w(TAG, "saved $filename (${bytes.size} B) to Downloads")
-        toast("Saved $filename to Downloads")
     }
 
     private suspend fun toast(text: String) = withContext(Dispatchers.Main) {
@@ -158,6 +302,23 @@ class WebAppSaveChannel(context: Context) {
 
     companion object {
         private const val TAG = "WebAppSaveChannel"
+
+        /** How the page's JSON for a part starts (lib/shellChannel.ts writes `op` first). */
+        private const val PART_PREFIX = "{\"op\":\"part\""
+
+        /**
+         * The page names the file; WE put that name on the filesystem. Strip
+         * separators and traversal so a hostile-looking name cannot escape
+         * Downloads, and cap the length MediaStore would reject anyway.
+         */
+        internal fun safeName(raw: String): String = raw.ifBlank { "download" }
+            // Colon included: the emulated-FAT volume rejects it, so a name
+            // like "image:297" (a documentsui id that ended up as a filename)
+            // makes the MediaStore insert throw.
+            .replace(Regex("[/\\\\: ]"), "_")
+            .removePrefix(".")
+            .take(120)
+            .ifBlank { "download" }
 
         /** Whether a message to save from [sourceOrigin] is taken: only the [origin]'s (the note
          *  origin's) main frame, as the trust channel takes its. */

@@ -95,7 +95,7 @@ class NoteListRemoteViewsFactory(
         // Body preview (extract from decryptedContent JSON), redacted the same way
         val body = NotificationDetail.widgetPreview(
             redactionLevel,
-            extractBody(note.decryptedContent).take(80),
+            WidgetText.plain(extractBody(note.decryptedContent), limit = 80).take(80),
         ) ?: ""
         views.setTextViewText(R.id.widget_item_body, body)
 

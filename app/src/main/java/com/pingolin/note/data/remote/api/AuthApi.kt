@@ -27,6 +27,7 @@ import retrofit2.http.Header
 import retrofit2.http.Headers
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Query
 
 /**
@@ -47,6 +48,28 @@ interface AuthApi {
         @Header("X-Refresh-Token") refreshToken: String? = null,
         @Body request: Map<String, String> = emptyMap(),
     ): Response<ApiResponse<TokenResponse>>
+
+    /**
+     * Publish the account's X-Wing key (post-quantum). The server keeps the first key and
+     * answers 200 for the same one again; 409 when another is published.
+     */
+    @PUT("api/v1/auth/kem-key")
+    suspend fun publishKemKey(@Body request: com.pingolin.note.data.remote.dto.KemKeyRequest): Response<ApiResponse<Unit>>
+
+    /**
+     * The account's ML-DSA key with the account statement, signed by the signing key and the
+     * ML-DSA key (post-quantum signatures). The statement names the X-Wing key, so this
+     * goes after [publishKemKey]; 409 without it.
+     */
+    @PUT("api/v1/auth/mldsa-key")
+    suspend fun publishMldsaKey(@Body request: com.pingolin.note.data.remote.dto.MldsaKeyRequest): Response<ApiResponse<Unit>>
+
+    /**
+     * Says what this session's client reads (post-quantum readiness). Bits are only ever
+     * added; unknown ones are refused.
+     */
+    @PUT("api/v1/auth/session/pq-reads")
+    suspend fun reportPqReads(@Body request: com.pingolin.note.data.remote.dto.PqReadsRequest): Response<ApiResponse<Unit>>
 
     /** SRP Step 1: Initiate authentication, get salt and server public value */
     @POST("api/v1/auth/srp/step1")
@@ -81,11 +104,6 @@ interface AuthApi {
      *  AuthActivity register form can render the inline challenge. */
     @GET("api/config")
     suspend fun getAuthConfig(): Response<AuthConfigResponse>
-
-    /** POST a verification token (from the deep-link in the email) to
-     *  flip the user's email_verified flag server-side. */
-    @POST("api/v1/auth/verify-email")
-    suspend fun verifyEmail(@Body request: VerifyEmailRequest): Response<ApiResponse<Unit>>
 
     @POST("api/v1/auth/email/resend-verification")
     suspend fun resendVerification(): Response<ApiResponse<Unit>>

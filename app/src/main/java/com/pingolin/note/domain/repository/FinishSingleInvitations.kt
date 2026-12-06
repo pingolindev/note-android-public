@@ -59,7 +59,14 @@ object FinishSingleInvitations {
 
     /** A person's CURRENT keys as the account directory publishes them (the page's recipientKeys.ts
      *  `DirectoryKeys`): their user id, and their X25519 sharing and Ed25519 signing keys, hex. */
-    data class DirectoryKeys(val userId: String, val sharingPub: String, val signingPub: String)
+    data class DirectoryKeys(
+        val userId: String,
+        val sharingPub: String,
+        val signingPub: String,
+        /** The account's listed X-Wing key and its statement signature (post-quantum), if any. */
+        val kemPub: String? = null,
+        val kemSignature: String? = null,
+    )
 
     /** What finishing one share came to. */
     enum class Outcome {

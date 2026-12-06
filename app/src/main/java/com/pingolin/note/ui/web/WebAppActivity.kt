@@ -22,6 +22,8 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -30,6 +32,7 @@ import android.widget.FrameLayout
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -46,6 +49,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.IntentSenderRequest
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -149,21 +153,117 @@ class WebAppActivity : AppCompatActivity() {
      * and import would silently stop working, with no error.
      */
     private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
+    /** Where the camera was asked to put a photo for the open chooser: the file and its uri. */
+    private var pendingCamera: Pair<java.io.File, Uri>? = null
+
+    /**
+     * The document scanner's answer (DocumentScan, gms builds): its pages are
+     * shrunk and written as one PDF (ScanPages, ScanPdf), kept like a shared
+     * file, and its batch handed to the waiting scan (DocumentScanBroker); off
+     * the main thread and not tied to this activity, which may be gone by the
+     * time that ends.
+     */
+    private val scanLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode != RESULT_OK) {
+            DocumentScanBroker.finish(ScanResult.Cancelled)
+            return@registerForActivityResult
+        }
+        val pages = DocumentScan.pagesOf(result.data)
+        if (pages.isEmpty()) {
+            DocumentScanBroker.finish(ScanResult.Failed)
+            return@registerForActivityResult
+        }
+        val name = DocumentScanBroker.fileName(java.util.Date())
+        val resolver = applicationContext.contentResolver
+        val home = java.io.File(applicationContext.filesDir, "shared-in")
+        kotlin.concurrent.thread(name = "scan-keep") {
+            val batch = runCatching {
+                // A page at a time: only one page's pixels in memory.
+                val shrunk = pages.map { ScanPages.shrink(resolver, it) ?: error("a page did not read") }
+                val pdf = ScanPdf.write(shrunk)
+                SharedInStore(home).keep(listOf(SharedInStore.Source(name, "application/pdf") { pdf.inputStream() }))
+            }.onFailure { Log.w(TAG, "scan not kept", it) }.getOrNull()
+            DocumentScanBroker.finish(if (batch != null) ScanResult.Scanned(batch) else ScanResult.Failed)
+        }
+    }
+
+    /**
+     * Opens the scanner for the page (DocumentScanBroker.starter): any thread. Google's scanner only once the person
+     * has allowed it (ScanConsent): the first scan asks, and Not now (or no answer) is a cancelled scan.
+     */
+    private val scanStarter: () -> Boolean = starter@{
+        if (isFinishing || isDestroyed || !DocumentScan.isAvailable(this)) return@starter false
+        runOnUiThread {
+            if (ScanConsent.allowed(this)) {
+                openScanner()
+            } else {
+                ScanConsent.ask(
+                    this,
+                    onAnswer = { allowed ->
+                        if (allowed) openScanner() else DocumentScanBroker.finish(ScanResult.Cancelled)
+                        refreshDeviceStateInPlace()
+                    },
+                    onDismissed = { DocumentScanBroker.finish(ScanResult.Cancelled) },
+                )
+            }
+        }
+        true
+    }
+
+    /** Google's scanner, allowed (scanStarter). */
+    private fun openScanner() {
+        DocumentScan.start(
+            this,
+            { sender ->
+                runCatching { scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+                    .onFailure {
+                        Log.w(TAG, "scanner did not open", it)
+                        DocumentScanBroker.finish(ScanResult.Failed)
+                    }
+            },
+            { e ->
+                Log.w(TAG, "scanner unavailable", e)
+                DocumentScanBroker.finish(ScanResult.Failed)
+            },
+        )
+    }
+
+    /** The scanner's row value (WebAppDeviceState): its consent, or null where there is no scanner. */
+    private fun scannerState(): Boolean? = if (DocumentScan.isAvailable(this)) ScanConsent.allowed(this) else null
+
+    /** The page's microphone request, waiting for Android's RECORD_AUDIO answer. */
+    private var pendingMic: PermissionRequest? = null
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val request = pendingMic ?: return@registerForActivityResult
+        pendingMic = null
+        if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny()
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val cb = pendingFileChooser
         pendingFileChooser = null
+        val photo = pendingCamera
+        pendingCamera = null
         if (cb == null) return@registerForActivityResult
         val data = result.data
         val clip = data?.clipData
         val uris: Array<Uri>? = when {
-            result.resultCode != RESULT_OK || data == null -> null
+            result.resultCode != RESULT_OK -> null
             clip != null -> Array(clip.itemCount) { clip.getItemAt(it).uri }
-            data.data != null -> arrayOf(data.data!!)
+            data?.data != null -> arrayOf(data.data!!)
+            // The camera answers with no file: it wrote the photo where it was told.
+            photo != null && photo.first.length() > 0 -> arrayOf(photo.second)
             else -> null
         }
+        // A photo not taken (or not chosen) leaves nothing behind.
+        if (photo != null && uris?.contains(photo.second) != true) photo.first.delete()
         cb.onReceiveValue(uris)
     }
 
@@ -342,6 +442,32 @@ class WebAppActivity : AppCompatActivity() {
                 return true
             }
 
+            // The microphone, for voice recordings (note-ui
+            // lib/voiceRecording), to the note page only and nothing else
+            // (WebPermissionPolicy). Android asks the person the first time;
+            // a refusal reaches the page as one, and it says so.
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val noteOrigin = originOf(BuildConfig.NOTE_API_BASE_URL)
+                if (!WebPermissionPolicy.grantsMicrophone(request.origin.toString(), request.resources, noteOrigin)) {
+                    request.deny()
+                    return
+                }
+                val granted = ContextCompat.checkSelfPermission(
+                    this@WebAppActivity, android.Manifest.permission.RECORD_AUDIO,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    return
+                }
+                pendingMic?.deny()
+                pendingMic = request
+                micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (pendingMic === request) pendingMic = null
+            }
+
             override fun onShowFileChooser(
                 v: WebView,
                 filePathCallback: ValueCallback<Array<Uri>>,
@@ -352,11 +478,19 @@ class WebAppActivity : AppCompatActivity() {
                 // callback wedges every future file input in the document.
                 pendingFileChooser?.onReceiveValue(null)
                 pendingFileChooser = filePathCallback
-                val intent = runCatching { fileChooserParams.createIntent() }.getOrNull()
+                val pick = runCatching { fileChooserParams.createIntent() }.getOrNull()
                     ?: Intent(Intent.ACTION_GET_CONTENT).apply {
                         type = "*/*"
                         addCategory(Intent.CATEGORY_OPENABLE)
                     }
+                // A photo straight from the camera, beside the picker, when
+                // the page takes images (the attachment picker does).
+                pendingCamera?.first?.delete()
+                pendingCamera = null
+                val camera = runCatching { cameraIntent(fileChooserParams.acceptTypes) }.getOrNull()
+                val intent = if (camera == null) pick else {
+                    Intent.createChooser(pick, null).putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera))
+                }
                 return try {
                     fileChooserLauncher.launch(intent)
                     true
@@ -366,6 +500,8 @@ class WebAppActivity : AppCompatActivity() {
                     // true so the WebView does not double-handle.
                     Log.w(TAG, "no activity to pick files", e)
                     pendingFileChooser = null
+                    pendingCamera?.first?.delete()
+                    pendingCamera = null
                     filePathCallback.onReceiveValue(null)
                     true
                 }
@@ -443,6 +579,17 @@ class WebAppActivity : AppCompatActivity() {
                     // password and a second confirmation, all native.
                     if (section == WebAppDeviceState.SECTION_ACCOUNT) {
                         com.pingolin.note.ui.settings.DeleteAccountFlow.start(supportFragmentManager)
+                        return true
+                    }
+                    // Google's scanner row asks its consent question again, either answer kept (ScanConsent).
+                    if (section == WebAppDeviceState.SECTION_SCANNER) {
+                        if (DocumentScan.isAvailable(this@WebAppActivity)) {
+                            ScanConsent.ask(
+                                this@WebAppActivity,
+                                onAnswer = { refreshDeviceStateInPlace() },
+                                onDismissed = {},
+                            )
+                        }
                         return true
                     }
                     // A named device group opens as a SHEET over this page:
@@ -819,6 +966,8 @@ class WebAppActivity : AppCompatActivity() {
      */
     override fun onResume() {
         super.onResume()
+        // The activity in front opens the scanner for the page.
+        DocumentScanBroker.starter = scanStarter
         // Belt and braces. A fontScale change is not in this Activity's
         // configChanges, so today it recreates and onCreate covers it, but that
         // list is one edit away from swallowing it, and a resume is also the
@@ -865,7 +1014,7 @@ class WebAppActivity : AppCompatActivity() {
     private fun refreshDeviceStateInPlace() {
         if (!::sessionManager.isInitialized) return
         val script = WebAppDeviceState.buildScript(
-            WebAppDeviceState.from(sessionManager),
+            WebAppDeviceState.from(sessionManager, scannerState()),
             originOf(BuildConfig.NOTE_API_BASE_URL),
             onLoad = false,
         )
@@ -1033,6 +1182,7 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (DocumentScanBroker.starter === scanStarter) DocumentScanBroker.starter = null
         // Hand the WebView back instead of destroying it. This is what makes
         // the next note open a route change rather than a cold boot. release()
         // detaches it and points its context wrapper back at the application, so
@@ -1081,6 +1231,28 @@ class WebAppActivity : AppCompatActivity() {
      *
      * @return true when the script is registered; the caller latches on that.
      */
+    /**
+     * The camera, beside the picker of a file input that takes images: it
+     * writes the photo into the cache (camera/, which the FileProvider shares),
+     * and the chooser's result hands that file to the page. Null when the input
+     * takes no images or there is no camera app.
+     */
+    private fun cameraIntent(accept: Array<String>?): Intent? {
+        if (!takesImages(accept)) return null
+        val capture = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        if (capture.resolveActivity(packageManager) == null) return null
+        val dir = java.io.File(cacheDir, "camera").apply { mkdirs() }
+        // Photos a chooser left behind (the app went away while it was open).
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { if (now - it.lastModified() > 24L * 60 * 60 * 1000) it.delete() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(now))
+        val file = java.io.File(dir, "IMG_$stamp.jpg")
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        pendingCamera = file to uri
+        return capture.putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     private fun installNativeShellMarker(): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // The web app falls back to navigating to the grid.
@@ -1096,10 +1268,19 @@ class WebAppActivity : AppCompatActivity() {
                 "window.__pingolinShellSettings = '$SETTINGS_SCHEME';" +
                 "window.__pingolinShellSignOut = '$SIGNOUT_SCHEME';" +
                 "window.__pingolinShellUpgrade = '$UPGRADE_SCHEME';" +
+                // The save channel takes a file in parts and answers each
+                // (WebAppSaveChannel); the page sends large files that way.
+                "window.__pingolinSaveParts = 1;" +
+                // ...and hands the page the files shared into the app
+                // (MainActivity keeps them; /new#shared=… names them).
+                "window.__pingolinSharedIn = 1;" +
+                // ...and scans a document into a note, where Google's
+                // scanner is (DocumentScan: gms builds with Play services).
+                (if (DocumentScan.isAvailable(this)) "window.__pingolinScan = 1;" else "") +
                 // Device-settings snapshot for the panel's Device section.
                 // Read-only (see WebAppDeviceState); the page renders it and
                 // deep-links back here to change anything.
-                WebAppDeviceState.buildScript(WebAppDeviceState.from(sessionManager), origin, onLoad = true),
+                WebAppDeviceState.buildScript(WebAppDeviceState.from(sessionManager, scannerState()), origin, onLoad = true),
             setOf(origin),
         )
         return true
@@ -1189,7 +1370,7 @@ class WebAppActivity : AppCompatActivity() {
             }
         }
 
-        return WebAppKeyHandoff.Keys(vaultKey, sharingPriv, sharingPub, signSecret, signPublic)
+        return WebAppKeyHandoff.Keys(vaultKey, sharingPriv, sharingPub, signSecret, signPublic, sessionManager.getPqRoot())
     }
 
     /**
@@ -1539,6 +1720,15 @@ class WebAppActivity : AppCompatActivity() {
         const val EXTRA_URL = "web_url"
 
         /**
+         * Whether a file input takes images (its accept types, as the WebView
+         * hands them over): none named, or an image type among them. The
+         * attachment picker does; a backup import does not.
+         */
+        internal fun takesImages(accept: Array<String>?): Boolean =
+            accept == null || accept.all { it.isBlank() } ||
+                accept.any { it.trim().let { t -> t.startsWith("image/") || t == "*/*" } }
+
+        /**
          * `/new` with the composer prefilled.
          *
          * ⚠️ The parameters go in the **fragment**, never the query string.
@@ -1548,7 +1738,7 @@ class WebAppActivity : AppCompatActivity() {
          * are never transmitted, which is the same reason the client-key
          * handoff uses `#ck=`. The web app strips it immediately on read.
          */
-        fun newNoteUrl(noteType: String?, title: String? = null, body: String? = null): String {
+        fun newNoteUrl(noteType: String?, title: String? = null, body: String? = null, shared: String? = null): String {
             val base = BuildConfig.NOTE_API_BASE_URL.trimEnd('/')
             // URLEncoder, not android.net.Uri: this stays a pure JVM function so
             // it is unit-testable, and its form encoding is exactly what the web
@@ -1558,6 +1748,9 @@ class WebAppActivity : AppCompatActivity() {
             if (noteType == "checklist") parts += "type=checklist"
             if (!title.isNullOrEmpty()) parts += "title=" + enc(title)
             if (!body.isNullOrEmpty()) parts += "body=" + enc(body)
+            // Files shared into the app, kept under this id (SharedInStore);
+            // the page reads them through the save channel.
+            if (!shared.isNullOrEmpty()) parts += "shared=" + enc(shared)
             return if (parts.isEmpty()) "$base/new" else "$base/new#" + parts.joinToString("&")
         }
 
@@ -1566,7 +1759,8 @@ class WebAppActivity : AppCompatActivity() {
             noteType: String? = null,
             title: String? = null,
             body: String? = null,
+            shared: String? = null,
         ): Intent = Intent(context, WebAppActivity::class.java)
-            .putExtra(EXTRA_URL, newNoteUrl(noteType, title, body))
+            .putExtra(EXTRA_URL, newNoteUrl(noteType, title, body, shared))
     }
 }

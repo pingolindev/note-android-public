@@ -162,11 +162,6 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             buildConfigField("String", "AUTH_BASE_URL", "\"https://api-auth.pingolindev.com/\"")
-            // Host for the https verify-email autoVerify App Link. MUST match
-            // AUTH_BASE_URL's host per flavor, the shared manifest references
-            // it via ${authDeepLinkHost} so each flavor verifies links on its
-            // own auth host instead of a single hardcoded (dev) one.
-            manifestPlaceholders["authDeepLinkHost"] = "api-auth.pingolindev.com"
             buildConfigField("String", "NOTE_API_BASE_URL", "\"https://note.pingolindev.com/\"")
             buildConfigField("String", "ACCOUNT_BASE_URL", "\"https://account.pingolindev.com/\"")
             // Track web: the account deletion's erasure chain goes through it (ShellNavigation).
@@ -176,10 +171,6 @@ android {
         create("prod") {
             dimension = "environment"
             buildConfigField("String", "AUTH_BASE_URL", "\"https://api-auth.pingolin.com/\"")
-            // Host for the https verify-email autoVerify App Link, see the dev
-            // flavor. Must match AUTH_BASE_URL's prod host, or prod verify-email
-            // deep links never fire.
-            manifestPlaceholders["authDeepLinkHost"] = "api-auth.pingolin.com"
             buildConfigField("String", "NOTE_API_BASE_URL", "\"https://note.pingolin.com/\"")
             buildConfigField("String", "ACCOUNT_BASE_URL", "\"https://account.pingolin.com/\"")
             // Track web: the account deletion's erasure chain goes through it (ShellNavigation).
@@ -208,18 +199,14 @@ android {
             isDefault = true
             // No applicationIdSuffix / versionNameSuffix, ON PURPOSE: the
             // application IDs must stay exactly `com.pingolindev.note.dev` /
-            // `com.pingolindev.note`, they are what the Play listing, the
-            // Firebase project and the App Links assetlinks.json are all
-            // keyed on.
+            // `com.pingolindev.note`; they are what the Play listing and the
+            // Firebase project are keyed on.
         }
         create("libre") {
             dimension = "distribution"
             // Suffixed so both APKs can sit on one device. The
             // manifest never hardcodes the id (both providers use
             // `${applicationId}.…`).
-            // NOTE: a suffixed id is NOT in the assetlinks.json
-            // served by the auth host, so the https verify-email App
-            // Link does not autoVerify on a libre build.
             applicationIdSuffix = ".libre"
             versionNameSuffix = "-libre"
         }
@@ -535,6 +522,13 @@ tasks.register("generateThirdPartyLicenses") {
         line("only in the SDK repository the binaries were built from. A licence scan of the")
         line("JVM classpath alone would miss all ${crateRows.size} of them.")
         line()
+        line("## The web editor")
+        line()
+        line("The web editor in `assets/webapp/` is the note repository's `ui/` build, copied in")
+        line("when the APK is built. That build writes its own list, `assets/webapp/licenses.html`,")
+        line("from the packages it ships, and the app's licences screen opens it. The note")
+        line("repository's inventory of those packages is `ui/THIRD_PARTY_LICENSES.md`.")
+        line()
 
         if (elections.isNotEmpty()) {
             line("## Licence elections")
@@ -714,6 +708,12 @@ tasks.register("generateThirdPartyLicenses") {
             "is licensed under the GNU General Public License, version 3 or later, too; its source " +
             "is at https://github.com/pingolindev/note-web-public. It includes the " +
             "third-party components below, each under its own licence.</p>")
+
+        // The editor's own list: its build writes webapp/licenses.html from the
+        // packages it ships, and LicensesFragment opens that copy in place.
+        h("<h2>Web editor</h2>")
+        h("<p>The web editor in this app lists its own components and their licences on " +
+            "<a href=\"file:///android_asset/webapp/licenses.html\">a page of its own</a>.</p>")
 
         if (elections.isNotEmpty() || overrides.isNotEmpty()) {
             h("<h2>Licence notes</h2>")
@@ -976,6 +976,9 @@ dependencies {
     // Android Keystore hardware attestation, then Turnstile.
     "gmsImplementation"("com.google.android.play:integrity:1.4.0")
     "gmsImplementation"("com.google.android.gms:play-services-base:18.5.0")
+    // Document scan in a note (DocumentScan): Google's scanner, its own screens,
+    // run by Google Play services. gms-only: the libre build offers no Scan.
+    "gmsImplementation"("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     // `kotlinx.coroutines.tasks.await`, the Task<T> -> suspend bridge that both
     // src/gms classes use. Without this line it would arrive only transitively,
     // as `firebase-messaging -> firebase-common -> kotlinx-coroutines-play-

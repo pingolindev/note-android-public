@@ -21,6 +21,7 @@ package com.pingolin.note.domain.repository
 import com.pingolin.note.collab.NoteCrypto
 import com.pingolin.note.data.remote.api.NoteApi
 import com.pingolin.note.data.remote.dto.ShareNoteRequest
+import com.pingolin.note.util.AccountIds
 import com.pingolin.note.util.SenderKeyPinStore
 import com.pingolin.note.util.SessionManager
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,10 @@ class NotebookShareFanOut @Inject constructor(
     private val sessionManager: SessionManager,
     private val pinStore: SenderKeyPinStore,
     private val roster: NotebookRoster,
+    /** The page's own pins: the signing key a recipient's X-Wing statement is checked under (post-quantum). */
+    private val keptTrust: com.pingolin.note.util.KeptWebTrustStore? = null,
+    /** Signs the ML-DSA half of each seal's signature (post-quantum signatures). */
+    private val sealHalfSigner: com.pingolin.note.collab.ShareSealHalfSigner = com.pingolin.note.collab.ShareSealHalfSigner.NONE,
 ) {
     data class Recipient(
         val email: String,
@@ -180,11 +185,13 @@ class NotebookShareFanOut @Inject constructor(
             )
             return false
         }
+        // Post-quantum: whom a seal may go to beside the box; null means none.
+        val pqTo = if (com.pingolin.note.collab.PqWriters.enabled()) sealTarget(recipient) else null
         // Per-recipient seal + pubkey derive + wrap sign are JNI crypto; this
         // helper is reached from UI-launched (Main) paths (NotebookShareWriter,
         // NoteRepository.createNote's fan-out loop), so keep every JNI hop off
         // Main (parity with ContentKeyRotator). The network POST stays outside.
-        val (wrapped, myPubHex, wrapSignature) = withContext(Dispatchers.Default) {
+        val (wrapped, myPubHex, wrapSignature, pqSeal, pqHalf) = withContext(Dispatchers.Default) {
             val sealed = recipient.publicKey?.let {
                 try { noteCrypto.sealForRecipient(contentKey, it) } catch (_: Exception) { null }
             }
@@ -226,7 +233,32 @@ class NotebookShareFanOut @Inject constructor(
                     wrappedKeyB64 = sealed,
                 )
             } else null
-            Triple(sealed, pubHex, sig)
+            // The same key sealed to their X-Wing key and signed by this account, beside the
+            // signed box; anything missing or failing leaves the box alone.
+            // Only to the X-Wing key their pair-signed statement named, once one is pinned.
+            val pq = if (pqTo != null && sealed != null && sig != null && signingSeed != null && senderUserId != null &&
+                pinStore.allowSealToKem(pqTo.userId, pqTo.kem)
+            ) {
+                try {
+                    noteCrypto.sealNoteShareContentKey(
+                        contentKey = contentKey, itemId = noteId,
+                        generation = contentKeyGeneration.coerceIn(1L, 0xFFFF_FFFFL).toUInt(),
+                        senderUserId = senderUserId, recipientUserId = pqTo.userId,
+                        recipientSharingHex = pqTo.sharing, recipientSigningHex = pqTo.signing,
+                        recipientKemHex = pqTo.kem, kemStatementSignatureHex = pqTo.statement,
+                        signingSeed = signingSeed,
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+            // The seal signature's ML-DSA half, by this account's root, beside it.
+            val pqHalf = if (pq != null && pqTo != null && senderUserId != null) {
+                sealHalfSigner.half(
+                    pq.first, senderUserId, pqTo.userId, noteId, contentKeyGeneration.coerceIn(1L, 0xFFFF_FFFFL).toUInt(), pqTo.kem,
+                )
+            } else null
+            Wrapped(sealed, pubHex, sig, pq, pqHalf)
         }
         // FAIL CLOSED. We sealed a content key but could not sign the wrap, so
         // the recipient cannot attribute it to us and drops it the moment they
@@ -250,6 +282,9 @@ class NotebookShareFanOut @Inject constructor(
                     wrappedKey = wrapped,
                     sharerPublicKey = myPubHex,
                     wrapSignature = wrapSignature,
+                    pqWrappedKey = pqSeal?.first,
+                    pqWrapSignature = pqSeal?.second,
+                    pqWrapSignatureMldsa = pqHalf?.takeIf { pqSeal != null },
                 ),
             )
         } catch (e: Exception) {
@@ -257,6 +292,73 @@ class NotebookShareFanOut @Inject constructor(
             return false
         }
         return resp.isSuccessful
+    }
+
+    private data class Wrapped(
+        val sealed: String?,
+        val pubHex: String?,
+        val signature: String?,
+        val pq: Pair<String, String>?,
+        val pqHalf: String? = null,
+    )
+
+    /** What a seal to one recipient needs: who, the keys their statement is checked under, and the
+     *  X-Wing key and statement the directory lists. */
+    private data class SealTarget(val userId: String, val sharing: String, val signing: String, val kem: String, val statement: String)
+
+    /**
+     * Post-quantum writers: whether [recipient] gets a seal beside the box, and to what. Only when
+     * this account's pins hold a signing key for them that names the sharing key the box goes to:
+     * the page's kept pin when it has a record of them (its decision, as for the finisher), else
+     * the app's own receive-side pin; and only to the X-Wing key the directory lists for that same
+     * account, whose statement the SDK checks under those keys. Null otherwise, or when anything
+     * can't be read: the box then goes alone.
+     */
+    private suspend fun sealTarget(recipient: Recipient): SealTarget? {
+        val me = AccountIds.canonical(sessionManager.getUserId()) ?: return null
+        val contact = AccountIds.canonical(recipient.userId) ?: return null
+        val sharing = recipient.publicKey?.lowercase()?.takeIf { HEX64.matches(it) } ?: return null
+        val signing = pinnedSigningKey(me, contact, sharing) ?: return null
+        val listed = listedKem(recipient.email) ?: return null
+        if (!AccountIds.same(listed.userId, contact)) return null
+        return SealTarget(contact, sharing, signing, listed.kem ?: return null, listed.statement ?: return null)
+    }
+
+    private fun pinnedSigningKey(me: String, contact: String, sharing: String): String? {
+        when (val kept = keptTrust?.pins(me)) {
+            is com.pingolin.note.util.KeptWebTrustStore.Pins.Held -> kept.byContact[contact]?.let { pin ->
+                return pin.signingPubkeyHex.lowercase().takeIf {
+                    !pin.conflict && pin.sharingPubkeyHex.equals(sharing, ignoreCase = true) && HEX64.matches(it)
+                }
+            }
+            com.pingolin.note.util.KeptWebTrustStore.Pins.Unreadable -> return null
+            com.pingolin.note.util.KeptWebTrustStore.Pins.Absent, null -> Unit
+        }
+        val own = try { pinStore.peekPinned(contact, me) } catch (_: Exception) { null } ?: return null
+        if (own.isConflict || own.sharingPubHex?.equals(sharing, ignoreCase = true) != true) return null
+        return own.signingPubHex.lowercase().takeIf { HEX64.matches(it) }
+    }
+
+    /** A directory listing's X-Wing key and statement for one address, null fields when it lists none. */
+    private data class ListedKem(val userId: String?, val kem: String?, val statement: String?, val at: Long)
+    private val listedKems = java.util.concurrent.ConcurrentHashMap<String, ListedKem>()
+
+    /** [email]'s listed X-Wing key, asked once in ten minutes (a fan-out shares many notes to the same
+     *  people); null when it can't be had. */
+    private suspend fun listedKem(email: String): ListedKem? {
+        val key = email.trim().lowercase()
+        val now = System.currentTimeMillis()
+        listedKems[key]?.takeIf { now - it.at in 0 until LISTING_TTL_MS }?.let { return it }
+        val entry = try {
+            noteApi.lookupPublicKeys(com.pingolin.note.data.remote.dto.PublicKeyLookupRequest(listOf(key)))
+                .takeIf { it.isSuccessful }?.body()?.data?.users
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val listed = entry.firstOrNull { it.email.equals(key, ignoreCase = true) }
+        return ListedKem(listed?.userId, listed?.kemPublicKey, listed?.kemKeySignature, now).also { listedKems[key] = it }
     }
 
     /** Look up existing shares for (noteId) and delete the one for [email]. */
@@ -271,5 +373,8 @@ class NotebookShareFanOut @Inject constructor(
 
     companion object {
         private const val TAG = "NotebookShareFanOut"
+        private val HEX64 = Regex("^[0-9a-f]{64}$")
+        /** How long a directory listing's X-Wing key is taken without asking again. */
+        private const val LISTING_TTL_MS = 10L * 60 * 1000
     }
 }

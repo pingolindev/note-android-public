@@ -332,6 +332,7 @@ class SettingsViewModel @Inject constructor(
                     sessionId = step1.sessionId,
                     clientPublic = proof.clientPublic,
                     clientProof = proof.clientProof,
+                    loginKey = proof.loginKey,
                 )
             )
             val step2 = step2Response.body()?.data
@@ -344,11 +345,16 @@ class SettingsViewModel @Inject constructor(
             }
             // The reauth token is used only if the server proved it
             // holds this account's verifier, never "Invalid
-            // password" here.
-            if (!com.pingolin.note.ui.auth.AuthViewModel.serverProofMatches(
+            // password" here. No M2 only after the server took the login key
+            // this app sent, as at sign-in.
+            val proven = if (step2.serverProof.isNullOrEmpty()) {
+                proof.loginKey != null
+            } else {
+                com.pingolin.note.ui.auth.AuthViewModel.serverProofMatches(
                     proof.clientPublic, proof.clientProof, session.sessionKeyBase64(), step2.serverProof,
                 )
-            ) {
+            }
+            if (!proven) {
                 throw Exception(AuthViewModel.REAUTH_SERVER_PROOF_REJECTED)
             }
             return step2.reauthToken

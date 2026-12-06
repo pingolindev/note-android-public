@@ -125,8 +125,10 @@ class KeptWebTrustStore internal constructor(
 
     // --- The page's pins, read (never written) by the invitation finisher ---
 
-    /** One kept pin, as the page's pinMerge.ts `StoredPin` holds it. */
-    data class Pin(val sharingPubkeyHex: String, val signingPubkeyHex: String, val conflict: Boolean)
+    /** One kept pin, as the page's pinMerge.ts `StoredPin` holds it. [kemPubkeyHex] (the
+     *  account's key statements): the X-Wing key the contact's pair-signed statement named, kept
+     *  only beside an ML-DSA key, as the page keeps it. */
+    data class Pin(val sharingPubkeyHex: String, val signingPubkeyHex: String, val conflict: Boolean, val kemPubkeyHex: String? = null)
 
     /** The page's pins for one account, as the invitation finisher sees them. */
     sealed interface Pins {
@@ -305,6 +307,21 @@ class KeptWebTrustStore internal constructor(
         null
     }
 
+    /**
+     * The account's key statements: whether the finisher may seal to [kemHex] for [userId]
+     * by the page's pins kept NOW: once the page pinned the X-Wing key the contact's pair-signed
+     * statement named, only that key. Pins that can't be read refuse.
+     */
+    fun allowSealToKem(accountId: String, userId: String, kemHex: String): Boolean {
+        val id = AccountIds.canonical(accountId) ?: return false
+        val contact = AccountIds.strict(userId) ?: return false
+        return synchronized(LOCK) {
+            val pins = keptPinsLocked(id) ?: return@synchronized false
+            val kem = pins[contact]?.kemPubkeyHex ?: return@synchronized true
+            kem.equals(kemHex, ignoreCase = true)
+        }
+    }
+
     // --- When the finisher last tried each share ---
 
     /** When the finisher last tried each of [accountId]'s shares (ms, by share id), or null when
@@ -422,6 +439,9 @@ class KeptWebTrustStore internal constructor(
          * holding the all-zero conflict keys, is a conflict, and so are two records of one contact
          * with different keys.
          */
+        private fun hexOf(s: String, length: Int): Boolean =
+            s.length == length && s.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }
+
         internal fun parsePins(raw: String): Map<String, Pin>? {
             val root = try {
                 JSONObject(raw)
@@ -434,10 +454,14 @@ class KeptWebTrustStore internal constructor(
                 val record = root.opt(rawId) as? JSONObject ?: continue
                 val sharing = record.opt("sharingPubkeyHex") as? String ?: continue
                 val signing = record.opt("signingPubkeyHex") as? String ?: continue
+                // As the page keeps it: an X-Wing key only beside a well-formed ML-DSA key.
+                val mldsa = (record.opt("mldsaPubkeyHex") as? String)?.takeIf { hexOf(it, 3904) }
+                val kem = (record.opt("kemPubkeyHex") as? String)?.takeIf { mldsa != null && hexOf(it, 2432) }?.lowercase()
                 val incoming = Pin(
                     sharingPubkeyHex = sharing.lowercase(),
                     signingPubkeyHex = signing.lowercase(),
                     conflict = record.opt("conflict") == true || sharing == CONFLICT_KEY_HEX,
+                    kemPubkeyHex = kem,
                 )
                 val held = out[contact]
                 out[contact] = when {
@@ -445,7 +469,10 @@ class KeptWebTrustStore internal constructor(
                     held.conflict || incoming.conflict || held.sharingPubkeyHex != incoming.sharingPubkeyHex ||
                         held.signingPubkeyHex != incoming.signingPubkeyHex ->
                         Pin(CONFLICT_KEY_HEX, CONFLICT_KEY_HEX, conflict = true)
-                    else -> held
+                    // Two spellings: one X-Wing key from the two, none when they disagree.
+                    held.kemPubkeyHex != null && incoming.kemPubkeyHex != null && held.kemPubkeyHex != incoming.kemPubkeyHex ->
+                        held.copy(kemPubkeyHex = null)
+                    else -> held.copy(kemPubkeyHex = held.kemPubkeyHex ?: incoming.kemPubkeyHex)
                 }
             }
             return out

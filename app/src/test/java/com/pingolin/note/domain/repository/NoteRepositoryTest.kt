@@ -545,6 +545,39 @@ class NoteRepositoryTest {
     }
 
     @Test
+    fun `retryDirtyItems_waitingForAParent_keepsTheEdit`() = runTest {
+        // 403 parent_approval_needed: the account waits for a parent. The
+        // edit is kept dirty (a lock-screen note included), so it goes up
+        // once a parent approves; it is not counted as pushed.
+        val item = ItemEntity(
+            id = "child-1",
+            userId = "child",
+            itemType = 1,
+            encryptedContent = "ct",
+            contentNonce = "n",
+            decryptedContent = "{}",
+            version = 1,
+            createdAt = Instant.now(),
+            updatedAt = Instant.now(),
+            deleted = false,
+            isDirty = true,
+        )
+        coEvery { itemDao.getDirtyItems() } returns listOf(item)
+        every { sharesInbox.sharedKeyFor(any()) } returns null
+        coEvery { noteApi.updateItem("child-1", any()) } returns retrofit2.Response.error(
+            403,
+            """{"success":false,"error":"A parent needs to approve this account first.","error_code":"parent_approval_needed"}"""
+                .toResponseBody(),
+        )
+        coEvery { itemDao.clearDirtyFlags(any()) } just Runs
+
+        val pushed = repository.retryDirtyItems()
+
+        assertEquals(0, pushed)
+        coVerify(exactly = 0) { itemDao.clearDirtyFlags(any()) }
+    }
+
+    @Test
     fun `retryDirtyItems_ownedNoteSuccess_confirmsViaCasNotBlindUpsert`() = runTest {
         // A successful drain PUT must NOT blind full-row REPLACE the
         // pre-PUT snapshot (which reverts + drops a concurrent edit

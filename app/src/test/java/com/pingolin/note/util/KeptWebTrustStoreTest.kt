@@ -349,4 +349,27 @@ class KeptWebTrustStoreTest {
         prefs.edit().putString("$me|finish_tried", "garbled").commit()
         assertEquals(null, store.triedAt(me))
     }
+
+    // ── The X-Wing key the page pinned from a contact's pair-signed statement ──
+
+    @Test
+    fun `the page's X-Wing key is read beside its ML-DSA key and the finisher seals only to it`() {
+        val (mldsa, kem, other) = Triple("ab".repeat(1952), "cd".repeat(1216), "ef".repeat(1216))
+        fun pinned(withMldsa: Boolean, kemHex: String?) = pin(s, g).apply {
+            if (withMldsa) put("mldsaPubkeyHex", mldsa)
+            kemHex?.let { put("kemPubkeyHex", it) }
+        }
+        store.keep(me, org.json.JSONObject().put(zoe, pinned(true, kem.uppercase())).put(ann, pinned(false, kem)).toString(), null, null)
+        val held = (store.pins(me) as KeptWebTrustStore.Pins.Held).byContact
+        assertEquals(kem, held.getValue(zoe).kemPubkeyHex)
+        assertEquals("no ML-DSA key beside it: none", null, held.getValue(ann).kemPubkeyHex)
+        assertTrue(store.allowSealToKem(me, zoe, kem))
+        assertTrue(store.allowSealToKem(me, zoe, kem.uppercase()))
+        assertFalse(store.allowSealToKem(me, zoe, other))
+        assertTrue("no X-Wing key pinned: the KEM statement decides", store.allowSealToKem(me, ann, other))
+        assertFalse("not an account id", store.allowSealToKem(me, "not-an-id", kem))
+        // Two spellings that disagree keep none.
+        store.keep(me, org.json.JSONObject().put(zoe, pinned(true, kem)).put(zoe.replace("-", ""), pinned(true, other)).toString(), null, null)
+        assertEquals(null, (store.pins(me) as KeptWebTrustStore.Pins.Held).byContact.getValue(zoe).kemPubkeyHex)
+    }
 }

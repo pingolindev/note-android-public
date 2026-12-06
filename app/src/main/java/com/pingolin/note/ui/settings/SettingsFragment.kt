@@ -921,7 +921,19 @@ class SettingsFragment : Fragment() {
      * save channel. */
     private fun setupActionsSection() {
         binding.btnOpenSourceLicenses.setOnClickListener {
-            findNavController().navigate(R.id.action_settings_to_licenses)
+            // On the settings screen, the graph's own route. In the page's
+            // About sheet (DeviceSettingsSheet, over the web page) there is
+            // no NavController, and asking for one threw: MainActivity opens
+            // the licences there instead.
+            val nav = runCatching { findNavController() }.getOrNull()
+            if (nav != null) {
+                nav.navigate(R.id.action_settings_to_licenses)
+            } else {
+                startActivity(
+                    android.content.Intent(requireContext(), com.pingolin.note.ui.MainActivity::class.java)
+                        .putExtra(com.pingolin.note.ui.MainActivity.EXTRA_OPEN_LICENSES, true),
+                )
+            }
         }
 
         binding.btnLogout.setOnClickListener {

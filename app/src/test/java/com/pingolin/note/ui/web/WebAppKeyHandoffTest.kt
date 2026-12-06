@@ -61,6 +61,24 @@ class WebAppKeyHandoffTest {
     }
 
     @Test
+    fun `hands the post-quantum root over under the name the web app reads`() {
+        val script = WebAppKeyHandoff.buildScript(
+            keys.copy(pqRootB64 = "cHFSb290Qnl0ZXM="), trustIsOurs = true, origin = origin,
+        )!!
+        assertTrue(script.contains("s.setItem('pingolin_note_pq_root','cHFSb290Qnl0ZXM=');"))
+        assertFalse(script.contains("removeItem('pingolin_note_pq_root')"))
+    }
+
+    @Test
+    fun `without a root, removes one an earlier hand-off left`() {
+        for (root in listOf(null, "not base64!", "a'b")) {
+            val script = WebAppKeyHandoff.buildScript(keys.copy(pqRootB64 = root), trustIsOurs = true, origin = origin)!!
+            assertFalse(script.contains("setItem('pingolin_note_pq_root'"))
+            assertTrue(script.contains("s.removeItem('pingolin_note_pq_root');"))
+        }
+    }
+
+    @Test
     fun `uses sessionStorage, never localStorage`() {
         val script = WebAppKeyHandoff.buildScript(keys, trustIsOurs = true, origin = origin)!!
         assertTrue(script.contains("window.sessionStorage"))
@@ -289,6 +307,25 @@ class WebAppNewNoteUrlTest {
         val url = WebAppActivity.newNoteUrl(null, "a&b", "line1\nline2")
         assertTrue("raw & would split the params", url.contains("title=a%26b"))
         assertTrue("raw newline would break the URL", url.contains("body=line1%0D%0Aline2") || url.contains("body=line1%0Aline2"))
+    }
+
+    @Test
+    fun `a share of files names its batch in the fragment, never the query`() {
+        val id = "0b8e2f5c-3a7d-4c1e-9f60-2d4b8a1c7e93"
+        val url = WebAppActivity.newNoteUrl(null, "Trip", null, shared = id)
+        assertTrue(url.startsWith("$base/new#"))
+        assertTrue(url.substringAfter('#').split('&').contains("shared=$id"))
+        assertFalse(url.substringBefore('#').contains(id))
+        assertEquals("$base/new#shared=$id", WebAppActivity.newNoteUrl(null, shared = id))
+    }
+
+    @Test
+    fun `the camera is offered to a file input that takes images only`() {
+        assertTrue(WebAppActivity.takesImages(null))
+        assertTrue(WebAppActivity.takesImages(arrayOf("")))
+        assertTrue(WebAppActivity.takesImages(arrayOf("image/jpeg", "video/mp4", "application/pdf", ".heic")))
+        assertTrue(WebAppActivity.takesImages(arrayOf("*/*")))
+        assertFalse("a backup import", WebAppActivity.takesImages(arrayOf("application/json", ".json")))
     }
 
     @Test

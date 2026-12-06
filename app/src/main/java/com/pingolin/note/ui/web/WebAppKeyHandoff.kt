@@ -54,6 +54,7 @@ package com.pingolin.note.ui.web
  * | `pingolin_note_sharing_pub`  | X25519 sharing public key |
  * | `pingolin_note_sign_secret`  | Ed25519 **64-byte** secret: `seed || publicKey` |
  * | `pingolin_note_sign_public`  | Ed25519 public key |
+ * | `pingolin_note_pq_root`      | the account's post-quantum root (absent: removed) |
  *
  * All base64, libsodium `base64_variants.ORIGINAL`, which is standard base64
  * WITH padding, i.e. exactly Android's `Base64.NO_WRAP`.
@@ -72,6 +73,8 @@ object WebAppKeyHandoff {
     const val SESSION_SHARING_PUB = "pingolin_note_sharing_pub"
     const val SESSION_SIGN_SECRET = "pingolin_note_sign_secret"
     const val SESSION_SIGN_PUBLIC = "pingolin_note_sign_public"
+    /** The account's post-quantum root; the web app derives vault key v2 from it. */
+    const val SESSION_PQ_ROOT = "pingolin_note_pq_root"
 
     /**
      * The keys to hand over. Signing values are nullable: an account that was
@@ -84,6 +87,7 @@ object WebAppKeyHandoff {
         val sharingPubB64: String,
         val signSecretB64: String?,
         val signPublicB64: String?,
+        val pqRootB64: String? = null,
     )
 
     /**
@@ -131,6 +135,12 @@ object WebAppKeyHandoff {
         if (valid(keys.signSecretB64) && valid(keys.signPublicB64)) {
             sets.append(setItem(SESSION_SIGN_SECRET, keys.signSecretB64!!))
             sets.append(setItem(SESSION_SIGN_PUBLIC, keys.signPublicB64!!))
+        }
+        // The root when this device has one; otherwise none is left over from an earlier hand-off.
+        if (valid(keys.pqRootB64)) {
+            sets.append(setItem(SESSION_PQ_ROOT, keys.pqRootB64!!))
+        } else {
+            sets.append("s.removeItem('$SESSION_PQ_ROOT');")
         }
 
         // Swallow failures: sessionStorage is unavailable in some WebView

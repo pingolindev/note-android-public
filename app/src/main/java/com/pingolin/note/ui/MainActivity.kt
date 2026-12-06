@@ -20,14 +20,18 @@ package com.pingolin.note.ui
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -37,10 +41,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.pingolin.note.R
 import com.pingolin.note.databinding.ActivityMainBinding
 import com.pingolin.note.ui.auth.AuthActivity
+import com.pingolin.note.ui.web.SharedInStore
 import com.pingolin.note.util.KeystoreEncryption
 import com.pingolin.note.util.PinHasher
 import com.pingolin.note.util.SessionManager
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -90,8 +96,12 @@ class MainActivity : AppCompatActivity() {
 
     private var isLocked = false
     private var openNativeSettings = false
+    private var openLicenses = false
     private var settingsSection: String? = null
     private var pendingShareDraft: Pair<String, String>? = null // title to body
+    /** Files shared into the app, kept by [sharedIn] under this id. */
+    private var pendingShareBatch: String? = null
+    private val sharedIn by lazy { SharedInStore(File(filesDir, "shared-in")) }
     private var pendingNewNoteType: String? = null // "text" | "checklist", from the widget when unlocked
     private var pendingOpenNoteId: String? = null // deep-link target note id (notification/widget/pinned)
 
@@ -128,6 +138,35 @@ class MainActivity : AppCompatActivity() {
          *  the screen normally. */
         const val EXTRA_SETTINGS_SECTION = "open_native_settings_section"
 
+        /** Intent extra: open "Open source licenses" itself. Set by the
+         *  licences row where Settings has no NavController to get there
+         *  with: the page's About sheet (DeviceSettingsSheet) hosts
+         *  SettingsFragment over the web page. Handled like
+         *  [EXTRA_OPEN_SETTINGS]; back from the licences leaves. */
+        const val EXTRA_OPEN_LICENSES = "open_native_licenses"
+
+        /**
+         * The files of a share (ACTION_SEND with a stream, ACTION_SEND_MULTIPLE).
+         * content:// only, and never one of this app's own providers
+         * ([ownPackage]): another app must not be able to have Note copy its
+         * own private files into a note.
+         */
+        internal fun sharedUrisOf(intent: Intent?, ownPackage: String): List<Uri> {
+            val uris = mutableListOf<Uri>()
+            when (intent?.action) {
+                Intent.ACTION_SEND ->
+                    IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
+                Intent.ACTION_SEND_MULTIPLE ->
+                    IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris += it }
+                else -> return emptyList()
+            }
+            // Some apps put the files in the ClipData only.
+            if (uris.isEmpty()) {
+                intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris += it } }
+            }
+            return uris.filter { it.scheme == "content" && !it.authority.orEmpty().startsWith(ownPackage) }.distinct()
+        }
+
         /** App-lock PIN brute-force throttle. */
         private const val MAX_PIN_ATTEMPTS = 5
         private const val PIN_LOCKOUT_DURATION_MS = 30_000L
@@ -144,6 +183,25 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // FILES SHARED INTO THE APP COME FIRST. Android lends a shared file
+        // only for the length of the share, and the sign-in or the lock below
+        // can end this activity, so each one is copied now (SharedInStore),
+        // off the main thread; the rest of the launch waits for the copy.
+        val shared = if (savedInstanceState == null) sharedUris(intent) else emptyList()
+        if (shared.isNotEmpty()) {
+            val type = intent?.type
+            lifecycleScope.launch {
+                val batch = withContext(Dispatchers.IO) { keepShared(shared, type) }
+                if (batch == null) Toast.makeText(this@MainActivity, "Couldn't add the shared files", Toast.LENGTH_SHORT).show()
+                carryOn(savedInstanceState, batch)
+            }
+            return
+        }
+        carryOn(savedInstanceState, null)
+    }
+
+    /** The launch, after any shared files are kept ([sharedBatch] their id). */
+    private fun carryOn(savedInstanceState: Bundle?, sharedBatch: String?) {
         // READ THE PAYLOAD BEFORE THE AUTH GATE.
         //
         // A share that arrives on a lapsed session must not be
@@ -165,8 +223,8 @@ class MainActivity : AppCompatActivity() {
             // Hold it across the sign-in rather than losing it. Persistent,
             // because this Activity is about to finish and the user may take
             // minutes, or a process death, to get through SRP.
-            if (incomingDraft != null) {
-                pendingShareStore.save(incomingDraft.first, incomingDraft.second)
+            if (incomingDraft != null || sharedBatch != null) {
+                pendingShareStore.save(incomingDraft?.first.orEmpty(), incomingDraft?.second.orEmpty(), sharedBatch)
             }
             startActivity(Intent(this, AuthActivity::class.java))
             finish()
@@ -176,12 +234,21 @@ class MainActivity : AppCompatActivity() {
             // A draft on THIS intent wins over a stashed one; otherwise drain
             // the stash, which is how a share that arrived logged-out gets
             // replayed on the first launch after sign-in.
-            pendingShareDraft = incomingDraft
-                ?: pendingShareStore.take()?.let { it.title to it.body }
+            if (incomingDraft != null || sharedBatch != null) {
+                pendingShareDraft = incomingDraft
+                pendingShareBatch = sharedBatch
+            } else {
+                pendingShareStore.take()?.let { held ->
+                    pendingShareDraft = (held.title to held.body)
+                        .takeIf { held.title.isNotEmpty() || held.body.isNotEmpty() }
+                    pendingShareBatch = held.batch
+                }
+            }
             pendingNewNoteType = intent?.getStringExtra(EXTRA_NEW_NOTE_TYPE)
             pendingOpenNoteId = intent?.getStringExtra(EXTRA_OPEN_NOTE_ID)
         }
-        openNativeSettings = intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true
+        openLicenses = intent?.getBooleanExtra(EXTRA_OPEN_LICENSES, false) == true
+        openNativeSettings = openLicenses || intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true
         settingsSection = intent?.getStringExtra(EXTRA_SETTINGS_SECTION)
 
         // The common case: no lock pending, no settings request, forward to
@@ -547,12 +614,14 @@ class MainActivity : AppCompatActivity() {
         navController = navHostFragment.navController
         if (openNativeSettings) {
             openNativeSettings = false
+            val licences = openLicenses
+            openLicenses = false
             binding.root.post {
                 // The start destination is an empty host; popping it keeps
                 // back-from-settings = leave.
                 navController.navigate(
-                    R.id.settingsFragment,
-                    settingsSection?.let {
+                    if (licences) R.id.licensesFragment else R.id.settingsFragment,
+                    settingsSection?.takeIf { !licences }?.let {
                         android.os.Bundle().apply {
                             putString(com.pingolin.note.ui.settings.SettingsFragment.ARG_SECTION, it)
                         }
@@ -570,16 +639,18 @@ class MainActivity : AppCompatActivity() {
      *  walks the page to the grid instead of leaving the app. */
     private fun routeToWeb() {
         val draft = pendingShareDraft
+        val batch = pendingShareBatch
         val newType = pendingNewNoteType
         val noteId = pendingOpenNoteId
         pendingShareDraft = null
+        pendingShareBatch = null
         pendingNewNoteType = null
         pendingOpenNoteId = null
         // The inbox (EXTRA_OPEN_INBOX) has no in-page deep link; the home
         // grid is one sidebar tap from it, so the plain launch covers it.
         val target = when {
-            draft != null -> com.pingolin.note.ui.web.WebAppActivity.newNoteIntent(
-                this, noteType = null, title = draft.first, body = draft.second,
+            draft != null || batch != null -> com.pingolin.note.ui.web.WebAppActivity.newNoteIntent(
+                this, noteType = null, title = draft?.first, body = draft?.second, shared = batch,
             )
             newType != null -> com.pingolin.note.ui.web.WebAppActivity.newNoteIntent(this, newType)
             noteId != null -> com.pingolin.note.ui.web.WebAppActivity.intent(this, noteId)
@@ -596,19 +667,61 @@ class MainActivity : AppCompatActivity() {
         finish()
     }
 
-    /** Pull (title, body) out of an ACTION_SEND text intent, or null when
-     *  the intent isn't a usable text share. */
+    /** Pull (title, body) out of a share, or null when it carries no words.
+     *  A share of files may carry some too (a caption, a link): they go into
+     *  the note with the files. */
     private fun extractShareDraft(intent: Intent?): Pair<String, String>? {
-        if (intent?.action != Intent.ACTION_SEND) return null
-        if (intent.type?.startsWith("text/") != true) return null
+        val action = intent?.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+        if (intent.type?.startsWith("text/") != true && sharedUris(intent).isEmpty()) return null
         val body = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         val title = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
         if (body.isEmpty() && title.isEmpty()) return null
         return title to body
     }
 
+    private fun sharedUris(intent: Intent?): List<Uri> = sharedUrisOf(intent, packageName)
+
+    /** Copy the shared files (on a background thread); their batch id, or null. */
+    private fun keepShared(uris: List<Uri>, intentType: String?): String? {
+        val sources = uris.map { uri ->
+            val type = runCatching { contentResolver.getType(uri) }.getOrNull()
+                ?: intentType?.takeIf { !it.contains('*') }
+            SharedInStore.Source(nameOf(uri, type), type) { contentResolver.openInputStream(uri) }
+        }
+        return sharedIn.keep(sources)
+    }
+
+    /** The sharing app's name for a file, with an extension for its type when it has none. */
+    private fun nameOf(uri: Uri, type: String?): String? {
+        val name = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: return null
+        if (name.contains('.')) return name
+        val ext = type?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) } ?: return name
+        return "$name.$ext"
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Shared files are kept first, as in onCreate.
+        val shared = sharedUris(intent)
+        if (shared.isNotEmpty()) {
+            val type = intent.type
+            lifecycleScope.launch {
+                val batch = withContext(Dispatchers.IO) { keepShared(shared, type) }
+                if (batch == null) Toast.makeText(this@MainActivity, "Couldn't add the shared files", Toast.LENGTH_SHORT).show()
+                pendingShareBatch = batch ?: pendingShareBatch
+                takeNewIntent(intent)
+            }
+            return
+        }
+        takeNewIntent(intent)
+    }
+
+    private fun takeNewIntent(intent: Intent) {
         // Re-delivery while this activity happens to be alive (a lock prompt
         // or a settings visit is up). Stash exactly like onCreate; if no lock
         // is pending, convert to a web launch now, otherwise the unlock

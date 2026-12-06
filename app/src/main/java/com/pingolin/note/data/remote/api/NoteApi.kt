@@ -200,6 +200,8 @@ interface NoteApi {
         @Query("before") before: String? = null,
         @Query("before_id") beforeId: String? = null,
         @Query("page_info") pageInfo: Boolean = true,
+        /** 1: shares whose key is an X-Wing seal alone come with it (seals alone). */
+        @Query("seal_alone") sealAlone: Int? = null,
     ): Response<ApiResponse<com.google.gson.JsonElement>>
 
     // List recipients of a note's shares (for the owner's share panel)

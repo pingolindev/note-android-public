@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -69,7 +70,59 @@ class SharesInboxRepository @Inject constructor(
     /** Which shared notebooks this account has said yes to (see [acceptedNotebooks]). A Provider:
      *  it is read at each refresh, and nothing here needs it built before that. */
     private val notebookInvites: javax.inject.Provider<NotebookInvites>,
+    /** What a pin-verified share's X-Wing seal says about its key (post-quantum; [sealRefuses]). */
+    private val shareSeals: com.pingolin.note.collab.ShareSealChecker = com.pingolin.note.collab.ShareSealChecker.NONE,
+    /** A share's key from its seal when it has no box (seals alone); and whether to ask for such shares. */
+    private val sealOpener: com.pingolin.note.collab.ShareSealOpener = com.pingolin.note.collab.ShareSealOpener.NONE,
+    /** Whether an account statement vouches for its ML-DSA key ([mldsaPinPass]). */
+    private val statementVerifier: com.pingolin.note.collab.AccountStatementVerifier = com.pingolin.note.collab.AccountStatementVerifier.NONE,
 ) {
+    /** Pins the ML-DSA keys of the senders whose shares opened, after a refresh (post-quantum). */
+    internal var mldsaPinPass = ContactMlDsaPinPass(noteApi, pinStore, statementVerifier)
+    internal var mldsaScope: kotlinx.coroutines.CoroutineScope =
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Whether a pin-verified share's X-Wing seal holds another content key than [key], the one
+     * its box opened to (post-quantum): a tampered row, dropped like a bad signature. A seal that
+     * does not verify or open, or no root on this device, is set aside and the box stands; a
+     * share without a seal has nothing to check.
+     */
+    private fun sealRefuses(
+        s: InboxShareDto,
+        owner: String,
+        item: String,
+        signerHex: String,
+        key: ByteArray,
+        myUserId: String,
+    ): Boolean {
+        val seal = s.pqWrappedKey ?: return false
+        val signature = s.pqWrapSignature ?: return false
+        val verdict = try {
+            shareSeals.check(
+                key, seal, signature, signerHex, owner, myUserId, item,
+                s.contentKeyGeneration.coerceIn(1L, 0xFFFF_FFFFL).toUInt(),
+                // The ML-DSA half, checked under the ML-DSA key pinned for the sender, when there is one
+                // (asked only for a share that carries a half).
+                s.pqWrapSignatureMldsa, s.pqWrapSignatureMldsa?.let { pinStore.pinnedMldsa(owner, myUserId) },
+            )
+        } catch (_: Exception) {
+            "aside"
+        }
+        when (verdict) {
+            "another" -> android.util.Log.w(
+                "SharesInboxRepository",
+                "REJECTING share: the X-Wing seal beside it holds another content key shareId=${s.shareId} itemId=$item",
+            )
+            "same" -> Unit
+            else -> android.util.Log.i(
+                "SharesInboxRepository",
+                "X-Wing seal set aside (no root, or it does not verify or open) shareId=${s.shareId} itemId=$item",
+            )
+        }
+        return verdict == "another"
+    }
+
     /** itemId → unwrapped content key. Empty until `refresh()` runs. */
     private val contentKeys: MutableMap<String, ByteArray> = mutableMapOf()
 
@@ -403,7 +456,10 @@ class SharesInboxRepository @Inject constructor(
         var before: String? = null
         var beforeId: String? = null
         for (pageNo in 0 until INBOX_MAX_PAGES) {
-            val response = try { noteApi.listInbox(before, beforeId) } catch (e: kotlinx.coroutines.CancellationException) {
+            val response = try {
+                // Seals alone: with the root, shares whose key is only the seal come too.
+                noteApi.listInbox(before, beforeId, sealAlone = 1.takeIf { sealOpener.canOpen() })
+            } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) { null }
             // An answer that says it FAILED is a page that was not read, whatever
@@ -576,6 +632,61 @@ class SharesInboxRepository @Inject constructor(
                     )
                     continue
                 }
+
+                // Seals alone (post-quantum): the key only as the X-Wing seal, no box.
+                // Opened under the sender's PINNED key, or at a first contact
+                // under the directory's key for this owner (the box's first-use grace). From a pinned
+                // sender, a pin in conflict, a generation below the item's floor, or a seal that does
+                // not open drops the share like a bad signature; at a first contact it is shown, not
+                // opened here yet.
+                val aloneSeal = s.pqWrappedKey?.takeIf { wrapped == null && !s.pqWrapSignature.isNullOrEmpty() }
+                if (aloneSeal != null) {
+                    val generation = s.contentKeyGeneration.coerceIn(1L, 0xFFFF_FFFFL)
+                    if (pinned != null && (pinned.isConflict || generation < genFloorStore.floor(a.item, myUserId))) {
+                        android.util.Log.w(
+                            "SharesInboxRepository",
+                            "REJECTING a share sealed alone from a pinned sender (pin in conflict, or below the floor) shareId=${s.shareId} itemId=${a.item}",
+                        )
+                        continue
+                    }
+                    val signer = pinned?.signingPubHex ?: senderSigningPub
+                    val key = signer?.let {
+                        try {
+                            sealOpener.open(
+                                aloneSeal, s.pqWrapSignature!!, it, a.owner, myUserId, a.item, generation.toUInt(),
+                                s.pqWrapSignatureMldsa, pinned?.takeUnless { p -> p.isConflict }?.mldsaPubHex,
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (key == null || key.size != 32) {
+                        key?.fill(0)
+                        if (pinned != null) {
+                            android.util.Log.w(
+                                "SharesInboxRepository",
+                                "REJECTING a share sealed alone that does not open under the pinned key shareId=${s.shareId} itemId=${a.item}",
+                            )
+                        } else {
+                            visibleIds.add(a.item)
+                        }
+                        continue
+                    }
+                    if (pinned != null) genFloorStore.acceptUnsaved(a.item, a.owner, generation, myUserId)
+                    visibleIds.add(a.item)
+                    freshKeys[a.item] = key
+                    materializable.add(a to key)
+                    if (pinned == null && senderSigningPub != null) {
+                        pinStore.pin(a.owner, senderSigningPub, senderSharingPub, myUserId)
+                        if (runCatching {
+                                noteCrypto.decryptNoteWithContentKeyV2(s.contentNonce, s.encryptedContent, key, a.item)
+                            }.getOrNull() != null
+                        ) {
+                            genFloorStore.acceptUnsaved(a.item, a.owner, forAccount = myUserId)
+                        }
+                    }
+                    continue
+                }
                 if (pinned != null) {
                     // GRADUATED FAIL-CLOSED. Once we hold this sender's pinned
                     // signing key, a legitimate wrap from them WOULD carry a
@@ -728,11 +839,22 @@ class SharesInboxRepository @Inject constructor(
                 // shares are checked against them. A never-signed legacy wrap
                 // from an unpinned sender graces here too.
 
-                visibleIds.add(a.item)
                 if (wrapped == null) {
+                    visibleIds.add(a.item)
                     continue
                 }
                 val key = try { noteCrypto.openSeal(wrapped, priv) } catch (_: Exception) { null }
+                // Post-quantum: the seal beside the box is checked only where the box's signature
+                // verified against the pin (a pin here means it did), under that pinned key, as Note
+                // web's inbox does. A seal holding another key drops the share like a bad signature:
+                // no visibleId, no key, nothing materialised.
+                if (pinned != null && key != null && key.size == 32 &&
+                    sealRefuses(s, a.owner, a.item, pinned.signingPubHex, key, myUserId)
+                ) {
+                    key.fill(0)
+                    continue
+                }
+                visibleIds.add(a.item)
                 if (key == null) {
                     continue
                 }
@@ -759,6 +881,23 @@ class SharesInboxRepository @Inject constructor(
                 // Otherwise it opened to something that isn't a content key: nothing to
                 // decrypt with, so this share renders as nothing.
             }
+            // Post-quantum signatures: the senders of the shares that opened, their
+            // ML-DSA keys beside the keys pinned for them, in the background; nothing here waits
+            // for it (ContactMlDsaPinPass).
+            val mldsaContacts = materializable.mapNotNull { (a, _) -> a.share.ownerEmail?.let { a.owner to it } }
+            if (mldsaContacts.isNotEmpty()) {
+                val account = myUserId
+                mldsaScope.launch {
+                    try {
+                        mldsaPinPass.run(mldsaContacts, account)
+                    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("SharesInboxRepository", "ML-DSA pin pass failed (${e.javaClass.simpleName})")
+                    }
+                }
+            }
+
             // ── What is HELD BACK is decided here, BEFORE anything is published ──
             //
             // Two kinds of shared note are KEPT AWAY: never written to the database

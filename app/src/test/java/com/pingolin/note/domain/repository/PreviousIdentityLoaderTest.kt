@@ -37,6 +37,7 @@ import org.junit.Test
 import retrofit2.Response
 import uniffi.pingolin_mobile.CryptoManager
 import uniffi.pingolin_mobile.MobileException
+import uniffi.pingolin_mobile.SealedPreviousIdentity
 
 /**
  * The recovery path's key handling.
@@ -96,6 +97,86 @@ class PreviousIdentityLoaderTest {
             ),
         )
     )
+
+    /** Identities with their private keys' seals and, for [withRoots] of them, their roots'. */
+    private fun withRoots(count: Int, withRoots: Int) = Response.success(
+        ApiResponse(
+            success = true,
+            data = PreviousIdentitiesResponse(
+                identities = (1..count).map {
+                    PreviousIdentityDto(
+                        keyVersion = it,
+                        appSealedPrivateKey = SealedPreviousIdentityDto(nonce = "nonce-$it", ciphertext = "ciphertext-$it"),
+                        appSealedPqRoot = if (it <= withRoots) {
+                            SealedPreviousIdentityDto(nonce = "root-nonce-$it", ciphertext = "root-ciphertext-$it")
+                        } else null,
+                    )
+                }
+            ),
+        )
+    )
+
+    private fun rootSeal(n: Int) = SealedPreviousIdentity(nonce = "root-nonce-$n", ciphertext = "root-ciphertext-$n")
+
+    /** Post-quantum: each identity's root goes to the SDK beside its private key, which adds
+     *  that identity's Note vault key v2. */
+    @Test
+    fun `ensureLoaded_importsEachIdentitysRoot_besideItsPrivateKey`() = runTest {
+        coEvery { authApi.getPreviousIdentities() } returns withRoots(count = 2, withRoots = 1)
+        every { cryptoManager.importPreviousIdentities(any()) } returns 2u
+        every { cryptoManager.importPreviousIdentityRoots(any()) } returns 1u
+
+        assertEquals(3, loader.ensureLoaded())
+
+        verify(exactly = 1) { cryptoManager.importPreviousIdentityRoots(listOf(rootSeal(1))) }
+    }
+
+    /** After a restart the SDK's root slot is empty, as its private-key slot is: the persisted root
+     *  goes back in and the roots open. */
+    @Test
+    fun `roots_restoreThePersistedRoot_whenTheSdkSlotIsEmpty`() = runTest {
+        coEvery { authApi.getPreviousIdentities() } returns withRoots(count = 1, withRoots = 1)
+        every { cryptoManager.importPreviousIdentities(any()) } returns 1u
+        every { sessionManager.getPqRoot() } returns "persisted-root"
+        every { cryptoManager.importPqRoot(any()) } just Runs
+        every { cryptoManager.importPreviousIdentityRoots(any()) } throwsMany
+            listOf(MobileException.KeyNotFound("no post-quantum root loaded")) andThen 1u
+
+        assertEquals(2, loader.ensureLoaded())
+
+        verify(exactly = 1) { cryptoManager.importPqRoot("persisted-root") }
+        verify(exactly = 2) { cryptoManager.importPreviousIdentityRoots(any()) }
+    }
+
+    /** Without this account's root (a session from before it), the private keys still go in. */
+    @Test
+    fun `withoutThisAccountsRoot_thePrivateKeysStillImport`() = runTest {
+        coEvery { authApi.getPreviousIdentities() } returns withRoots(count = 1, withRoots = 1)
+        every { cryptoManager.importPreviousIdentities(any()) } returns 1u
+        every { sessionManager.getPqRoot() } returns null
+        every { cryptoManager.importPreviousIdentityRoots(any()) } throws
+            MobileException.KeyNotFound("no post-quantum root loaded")
+
+        assertEquals(1, loader.ensureLoaded())
+    }
+
+    /** A root restored since is added by a re-check, and an answer without it takes nothing away:
+     *  every import passes the union. */
+    @Test
+    fun `recheck_addsARootRestoredSince_andKeepsTheOnesHeld`() = runTest {
+        every { cryptoManager.importPreviousIdentities(any()) } returns 1u
+        every { cryptoManager.importPreviousIdentityRoots(any()) } returns 1u
+        coEvery { authApi.getPreviousIdentities() } returns withRoots(count = 1, withRoots = 0)
+        loader.ensureLoaded()
+        verify(exactly = 0) { cryptoManager.importPreviousIdentityRoots(any()) }
+
+        coEvery { authApi.getPreviousIdentities() } returns withRoots(count = 1, withRoots = 1)
+        loader.recheck()
+        coEvery { authApi.getPreviousIdentities() } returns withRoots(count = 1, withRoots = 0)
+        loader.recheck()
+
+        verify(exactly = 2) { cryptoManager.importPreviousIdentityRoots(listOf(rootSeal(1))) }
+    }
 
     /**
      * On every launch after the one that signed in, the SDK holds no

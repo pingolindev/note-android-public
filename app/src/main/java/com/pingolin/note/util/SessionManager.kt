@@ -158,6 +158,15 @@ class SessionManager internal constructor(
 
     fun getSigningPrivateKey(): String? = prefs.getString(KEY_SIGNING_PRIVATE_KEY, null)
 
+    /** Base64 32-byte post-quantum root of the account, derived from the master key at sign-in.
+     *  Handed to the web view with the vault key, which derives vault key v2 from it. Null
+     *  until a sign-in on a build that derives it. */
+    fun savePqRoot(rootB64: String) {
+        prefs.edit().putString(KEY_PQ_ROOT, rootB64).apply()
+    }
+
+    fun getPqRoot(): String? = prefs.getString(KEY_PQ_ROOT, null)
+
     /** JSON map {notebookId: [{email, permission, publicKey}...]} from the
      *  web-shared encrypted metadata item. Used by the Android auto-share
      *  fan-out when a new note lands in a shared notebook. */
@@ -180,6 +189,8 @@ class SessionManager internal constructor(
      *  (theme, app-lock settings, editor mode). */
     fun clear() {
         prefs.edit().clear().apply()
+        com.pingolin.note.collab.VaultV2.forget()
+        com.pingolin.note.collab.VaultV2Writes.forget()
         signingOut = false
         _isLoggedInFlow.value = false
     }
@@ -246,7 +257,7 @@ class SessionManager internal constructor(
      *     at login, so an incoming account with no display name would otherwise
      *     keep showing the previous person's;
      *   - the account crypto material ([KEY_MASTER_KEY] vault key,
-     *     [KEY_SHARING_PRIVATE_KEY], [KEY_SIGNING_PRIVATE_KEY]), re-derived and
+     *     [KEY_SHARING_PRIVATE_KEY], [KEY_SIGNING_PRIVATE_KEY], [KEY_PQ_ROOT]), re-derived and
      *     re-persisted for the incoming account during key bootstrap. */
     fun clearAccountScopedData() {
         prefs.edit()
@@ -262,6 +273,7 @@ class SessionManager internal constructor(
             .remove(KEY_MASTER_KEY)
             .remove(KEY_SHARING_PRIVATE_KEY)
             .remove(KEY_SIGNING_PRIVATE_KEY)
+            .remove(KEY_PQ_ROOT)
             // The notification gates are the account's, filled
             // from the server (NotificationPrefsSync): the next
             // account reads its own.
@@ -271,6 +283,8 @@ class SessionManager internal constructor(
             .remove(KEY_NOTIF_REMINDERS_EMAIL)
             .remove(KEY_NOTIF_SHARES_EMAIL)
             .apply()
+        com.pingolin.note.collab.VaultV2.forget()
+        com.pingolin.note.collab.VaultV2Writes.forget()
     }
 
     /** Item ids present in the shares inbox at the last refresh. Persisted
@@ -693,6 +707,7 @@ class SessionManager internal constructor(
         private const val KEY_MASTER_KEY = "master_key"
         private const val KEY_SHARING_PRIVATE_KEY = "sharing_private_key"
         private const val KEY_SIGNING_PRIVATE_KEY = "signing_private_key"
+        private const val KEY_PQ_ROOT = "pq_root"
         private const val KEY_NOTEBOOK_SHARES = "notebook_shares"
         private const val KEY_EDITOR_MODES = "editor_modes"
         private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"

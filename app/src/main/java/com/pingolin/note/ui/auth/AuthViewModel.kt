@@ -221,6 +221,7 @@ class AuthViewModel @Inject constructor(
                 sessionId = step1.sessionId,
                 clientPublic = clientResult.clientPublic,
                 clientProof = clientResult.clientProof,
+                loginKey = clientResult.loginKey,
             )
         )
         if (step2Response.code() == 401) return SrpOutcome.AuthFailed(INVALID_CREDENTIALS)
@@ -239,8 +240,15 @@ class AuthViewModel @Inject constructor(
         // Nothing in the reply is used (no tokens, no keys, no 2FA
         // token) unless the server proved it holds this account's
         // verifier.
-        if (!serverProofMatches(clientResult.clientPublic, clientResult.clientProof,
-                session.sessionKeyBase64(), step2.serverProof)) {
+        // A missing server proof stands only if the server took the login key this app
+        // sent (it ran no SRP); without a key sent, a missing proof is a failed one.
+        val proven = if (step2.serverProof.isNullOrEmpty()) {
+            clientResult.loginKey != null
+        } else {
+            serverProofMatches(clientResult.clientPublic, clientResult.clientProof,
+                session.sessionKeyBase64(), step2.serverProof)
+        }
+        if (!proven) {
             return SrpOutcome.ServerProofRejected
         }
         if (step2.requires2fa == true) {
@@ -534,6 +542,12 @@ class AuthViewModel @Inject constructor(
             // switch is a no-op here: that record targets the departed account and
             // the worker still has to run it.
             disarmDeferredUnregisterForCurrentUser()
+            // Inside the sign-in, before Success: Success moves on to the web view, which ends
+            // this ViewModel and its scope, so a publish launched in that scope never got out.
+            publishKemKey(incomingUserId)
+            reportPqReads()
+            // Then what the whole account reads, for this app's own vault writes (VaultV2Writes).
+            com.pingolin.note.collab.VaultV2Writes.refresh()
 
             // The sign-in went through: other accounts' kept trust goes only when
             // their saved e-mail differs from the one typed here, and this account's
@@ -568,6 +582,8 @@ class AuthViewModel @Inject constructor(
         val signingSeedBytes: ByteArray?,
         val signingBlobPresent: Boolean,
         val vaultKey: String,
+        /** The account's post-quantum root (base64), from the master key; null if it failed. */
+        val pqRoot: String? = null,
     ) {
         fun wipe() {
             sharingPrivateKeyBytes.fill(0)
@@ -603,6 +619,14 @@ class AuthViewModel @Inject constructor(
                 EncryptedData(nonce = encSharing.nonce, ciphertext = encSharing.ciphertext),
                 masterKey,
             )
+            // The account's post-quantum root, from the master key, by a throwaway manager:
+            // nothing is imported into ours before the gate.
+            val pqRoot = runCatching {
+                CryptoManager().use { scratch ->
+                    scratch.importPqRootFromMasterKey(masterKey)
+                    scratch.pqRootBase64()
+                }
+            }.onFailure { Log.w(TAG, "Couldn't derive the post-quantum root: ${it.message}") }.getOrNull()
             sharingBytes = java.util.Base64.getDecoder().decode(sharingPrivateKey)
             if (sharingBytes.size != 32) {
                 Log.w(TAG, "The sharing key didn't open to a 32-byte key")
@@ -654,6 +678,7 @@ class AuthViewModel @Inject constructor(
                 signingSeedBytes = seedBytes,
                 signingBlobPresent = encryptedKeys.signingPrivateKey != null,
                 vaultKey = vaultKey,
+                pqRoot = pqRoot,
             )
         } catch (e: Exception) {
             Log.w(TAG, "Key bootstrap failed: ${e.message}", e)
@@ -661,6 +686,80 @@ class AuthViewModel @Inject constructor(
             seedBytes?.fill(0)
             return null
         }
+    }
+
+    /**
+     * Publish the account's X-Wing key (post-quantum), signed with the signing key, from the
+     * root this sign-in opened. Part of the sign-in, bounded to 3 s so a slow network holds it
+     * up little; a refusal or no answer is logged and waits for the next sign-in. The server
+     * keeps the first key and answers 200 for the same one, so every sign-in may send it. Then
+     * the ML-DSA key with the account statement, which names the X-Wing key and so goes only
+     * once that one is in, on the same terms.
+     */
+    private suspend fun publishKemKey(userId: String) {
+        if (!cryptoManager.hasPqRoot()) {
+            Log.w(TAG, "X-Wing key not published: no post-quantum root")
+            return
+        }
+        val publication = runCatching { cryptoManager.accountKemKeyPublication(userId) }
+            .onFailure { Log.w(TAG, "No X-Wing key publication: ${it.message}") }
+            .getOrNull() ?: return
+        val code = withTimeoutOrNull(3_000L) {
+            try {
+                authApi.publishKemKey(
+                    com.pingolin.note.data.remote.dto.KemKeyRequest(publication.kemPublicKey, publication.kemKeySignature),
+                ).code()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (code != 200) {
+            Log.w(TAG, "X-Wing key not published: ${code ?: "no answer"}")
+            return
+        }
+        val signing = runCatching { cryptoManager.accountMldsaKeyPublication(userId) }
+            .onFailure { Log.w(TAG, "No ML-DSA key publication: ${it.message}") }
+            .getOrNull() ?: return
+        val signed = withTimeoutOrNull(3_000L) {
+            try {
+                authApi.publishMldsaKey(
+                    com.pingolin.note.data.remote.dto.MldsaKeyRequest(
+                        signing.mldsaPublicKey, signing.pqKeysSignature, signing.pqKeysMldsaSignature,
+                    ),
+                ).code()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (signed != 200) Log.w(TAG, "ML-DSA key not published: ${signed ?: "no answer"}")
+    }
+
+    /**
+     * Says what this session's client reads (post-quantum readiness): with the account
+     * root, bits 1 | 2 (the bundled Note UI reads vault key v2 from the root it is
+     * handed); without, the client alone. Part of the sign-in like the publish, bounded
+     * to 3 s and non-fatal.
+     */
+    private suspend fun reportPqReads() {
+        // 1 root | 2 vault key v2 | 16 a share's seal alone, which the inbox opens and asks for,
+        // and 32 where this build writes seals, each with its ML-DSA half.
+        val reads = com.pingolin.note.collab.PqWriters.pqReadsToReport(
+            cryptoManager.hasPqRoot(), com.pingolin.note.collab.PqWriters.enabled(),
+        )
+        val code = withTimeoutOrNull(3_000L) {
+            try {
+                authApi.reportPqReads(com.pingolin.note.data.remote.dto.PqReadsRequest(reads, "note-app")).code()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (code != 200) Log.w(TAG, "Post-quantum readiness not reported: ${code ?: "no answer"}")
     }
 
     /** Import and save what [openKeys] opened: only after the gate, and after an account switch's
@@ -686,6 +785,12 @@ class AuthViewModel @Inject constructor(
         )
         sessionManager.saveMasterKey(keys.vaultKey)
         Log.d(TAG, "Note vault key derived via BLAKE2b")
+        keys.pqRoot?.let { root ->
+            runCatching {
+                cryptoManager.importPqRoot(root)
+                sessionManager.savePqRoot(root)
+            }.onFailure { Log.w(TAG, "Couldn't keep the post-quantum root: ${it.message}") }
+        }
         cryptoManager.persistKeys()
         Log.d(TAG, "Keys persisted")
     }
@@ -722,29 +827,6 @@ class AuthViewModel @Inject constructor(
     }
 
     // ===== Email verification =====
-
-    /** Tap-the-link verification fired by AuthActivity's deep-link
-     *  handler (note://verify-email?token=…). */
-    fun verifyEmail(token: String) {
-        if (token.isBlank()) {
-            _uiState.value = AuthUiState.Error("Invalid verification link")
-            return
-        }
-        _uiState.value = AuthUiState.Loading
-        viewModelScope.launch {
-            try {
-                val resp = authApi.verifyEmail(com.pingolin.note.data.remote.dto.VerifyEmailRequest(token))
-                if (resp.isSuccessful) {
-                    stopVerificationPolling()
-                    onEmailVerified()
-                } else {
-                    _uiState.value = AuthUiState.Error(ApiErrors.plainLine(resp, COULD_NOT_VERIFY_EMAIL))
-                }
-            } catch (e: Exception) {
-                _uiState.value = AuthUiState.Error(e.plainText(COULD_NOT_VERIFY_EMAIL))
-            }
-        }
-    }
 
     /** "Resend verification email" button on the
      *  EmailVerificationRequired screen. Disables itself for 60s after
@@ -1032,11 +1114,6 @@ class AuthViewModel @Inject constructor(
 
         /** A sign-in that failed for a reason the person can't act on. */
         internal const val COULD_NOT_SIGN_IN = "Couldn't sign in. Please try again."
-
-        /** The email link could not be checked (the Track Android
-         * app's words).
-         */
-        internal const val COULD_NOT_VERIFY_EMAIL = "Couldn't verify your email just now."
 
         /** This app's existing line for a verification email that did not go out. */
         internal const val COULD_NOT_RESEND = "Couldn't resend verification email"

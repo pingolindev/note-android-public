@@ -286,6 +286,11 @@ data class ShareNoteRequest(
     val email: String,
     val permission: String,
     @SerializedName("wrapped_key") val wrappedKey: String? = null,
+    /** Post-quantum: the same content key sealed to the recipient's X-Wing key (base64) and the sharer's signature over it (hex); left out when null. */
+    @SerializedName("pq_wrapped_key") val pqWrappedKey: String? = null,
+    @SerializedName("pq_wrap_signature") val pqWrapSignature: String? = null,
+    /** Post-quantum signatures: the seal signature's ML-DSA half, when made. */
+    @SerializedName("pq_wrap_signature_mldsa") val pqWrapSignatureMldsa: String? = null,
     @SerializedName("sharer_public_key") val sharerPublicKey: String? = null,
     /** 128-char lowercase hex Ed25519 signature over the canonical
      *  sig_input. Null when this client has no signing key loaded; the
@@ -383,6 +388,11 @@ data class RotateShareEntry(
     @SerializedName("wrapped_key") val wrappedKey: String,
     /** Ed25519 signature over the freshly-rewrapped key. */
     @SerializedName("wrap_signature") val wrapSignature: String? = null,
+    /** Post-quantum: the same content key sealed to the recipient's X-Wing key (base64) and the sharer's signature over it (hex); left out when null. */
+    @SerializedName("pq_wrapped_key") val pqWrappedKey: String? = null,
+    @SerializedName("pq_wrap_signature") val pqWrapSignature: String? = null,
+    /** Post-quantum signatures: the seal signature's ML-DSA half, when made. */
+    @SerializedName("pq_wrap_signature_mldsa") val pqWrapSignatureMldsa: String? = null,
 )
 
 data class RotateSharesRequest(
@@ -457,6 +467,13 @@ data class InboxShareDto(
      *  content-key version (verify-both accepts this generation OR the
      *  legacy 0). Defaulted so a response omitting the field still parses. */
     @SerializedName("content_key_generation") val contentKeyGeneration: Long = 1,
+    /** The same content key sealed to this account's X-Wing key (base64) and the sender's signature
+     *  over the seal (hex), beside [wrappedKey] (post-quantum).
+     *  Both or neither; absent from older servers. */
+    @SerializedName("pq_wrapped_key") val pqWrappedKey: String? = null,
+    @SerializedName("pq_wrap_signature") val pqWrapSignature: String? = null,
+    /** Post-quantum signatures: the seal signature's ML-DSA half, when made. */
+    @SerializedName("pq_wrap_signature_mldsa") val pqWrapSignatureMldsa: String? = null,
 ) {
     /**
      * The item type, treating anything unset as a NOTE.
@@ -478,6 +495,8 @@ const val ITEM_TYPE_NOTEBOOK = 2
 // Public-key lookup DTOs
 data class PublicKeyLookupRequest(
     val emails: List<String>,
+    /** Also each account's ML-DSA key and account statement (ContactMlDsaPinPass only). */
+    @SerializedName("include_mldsa") val includeMldsa: Boolean? = null,
 )
 
 data class PublicKeyLookupEntry(
@@ -487,6 +506,13 @@ data class PublicKeyLookupEntry(
     /** Hex-encoded Ed25519 verifying key. The note backend forwards it
      *  from the auth service's internal public-keys endpoint. */
     @SerializedName("signing_public_key") val signingPublicKey: String?,
+    /** The account's X-Wing key and its signature over it, as auth lists them (post-quantum). */
+    @SerializedName("kem_public_key") val kemPublicKey: String? = null,
+    @SerializedName("kem_key_signature") val kemKeySignature: String? = null,
+    /** With include_mldsa only: the ML-DSA key and the account statement's two signatures. */
+    @SerializedName("mldsa_public_key") val mldsaPublicKey: String? = null,
+    @SerializedName("pq_keys_signature") val pqKeysSignature: String? = null,
+    @SerializedName("pq_keys_mldsa_signature") val pqKeysMldsaSignature: String? = null,
 )
 
 data class PublicKeyLookupResponse(
@@ -538,14 +564,46 @@ data class SrpStep1Response(
     @SerializedName("bcrypt_salt") val bcryptSalt: String?,
 )
 
+/** GET /auth/me `pq_reads`: the bits every active session of the account reports, per app. */
+data class PqReadsResponse(
+    @SerializedName("track") val track: Int = 0,
+    @SerializedName("note") val note: Int = 0,
+)
+
+/** `PUT /api/v1/auth/session/pq-reads`: what this session's client reads (post-quantum readiness). */
+data class PqReadsRequest(
+    @SerializedName("reads") val reads: Int,
+    @SerializedName("client") val client: String,
+)
+
+/** `PUT /api/v1/auth/kem-key`: the account's X-Wing key, signed (post-quantum). */
+data class KemKeyRequest(
+    @SerializedName("kem_public_key") val kemPublicKey: String,
+    @SerializedName("kem_key_signature") val kemKeySignature: String,
+)
+
+/** `PUT /api/v1/auth/mldsa-key`: the account's ML-DSA key and the account statement's two signatures. */
+data class MldsaKeyRequest(
+    @SerializedName("mldsa_public_key") val mldsaPublicKey: String,
+    @SerializedName("pq_keys_signature") val pqKeysSignature: String,
+    @SerializedName("pq_keys_mldsa_signature") val pqKeysMldsaSignature: String,
+)
+
 data class SrpStep2Request(
     @SerializedName("session_id") val sessionId: String,
     @SerializedName("client_public") val clientPublic: String,
     @SerializedName("client_proof") val clientProof: String,
+    /**
+     * Post-quantum sign-in: the login key beside the proof. A key the server has on file signs
+     * in without SRP (no `server_proof` in the answer); otherwise the proof decides and the
+     * server stores the key. Absent from the JSON when null.
+     */
+    @SerializedName("login_key") val loginKey: String? = null,
 )
 
 data class SrpStep2Response(
-    @SerializedName("server_proof") val serverProof: String,
+    /** Absent after a sign-in with the login key: see AuthViewModel.runSrpHandshake. */
+    @SerializedName("server_proof") val serverProof: String?,
     val user: UserResponse?,
     @SerializedName("access_token") val accessToken: String?,
     @SerializedName("refresh_token") val refreshToken: String?,
@@ -685,6 +743,9 @@ data class UserResponse(
      * shows nothing rather than a claim we cannot support.
      */
     @SerializedName("guardian_managed") val guardianManaged: Boolean = false,
+    /** What every active session of this account reads (post-quantum readiness): bit 2 of
+     *  `note` = Note vault key v2 (VaultV2Writes). Null from a server from before it. */
+    @SerializedName("pq_reads") val pqReads: PqReadsResponse? = null,
 ) {
     val isPremium: Boolean
         get() = subscriptions?.any { it.status == "active" || it.status == "trialing" } == true
@@ -795,11 +856,6 @@ data class SrpRegisterResponse(
     @SerializedName("refresh_token") val refreshToken: String,
 )
 
-/** POST /api/v1/auth/verify-email body. */
-data class VerifyEmailRequest(
-    val token: String,
-)
-
 /** GET /api/v1/auth/email/status response. */
 data class EmailVerificationStatusResponse(
     @SerializedName("email_verified") val emailVerified: Boolean,
@@ -876,7 +932,11 @@ data class SealedPreviousIdentityDto(
 
 data class PreviousIdentityDto(
     @SerializedName("key_version") val keyVersion: Int,
-    @SerializedName("app_sealed_private_key") val appSealedPrivateKey: SealedPreviousIdentityDto? = null
+    @SerializedName("app_sealed_private_key") val appSealedPrivateKey: SealedPreviousIdentityDto? = null,
+    /** The identity's post-quantum root, sealed under a key from this account's root: what
+     *  it wrote under Note vault key v2. Absent for a restore
+     *  from before it. */
+    @SerializedName("app_sealed_pq_root") val appSealedPqRoot: SealedPreviousIdentityDto? = null,
 )
 
 data class PreviousIdentitiesResponse(

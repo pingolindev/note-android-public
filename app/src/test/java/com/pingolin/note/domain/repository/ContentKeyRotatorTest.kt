@@ -124,6 +124,8 @@ class ContentKeyRotatorTest {
         // Default: no pin conflict: send-side gate allows every reseal. The
         // refusal path is exercised explicitly in its own test below.
         every { pinStore.allowSealToRecipient(any(), any(), any()) } returns true
+        // No X-Wing key pinned for anyone here unless a test says so.
+        every { pinStore.allowSealToKem(any(), any(), any()) } returns true
 
         // Rotation retains the retired vault-wrap for attachment availability.
         every { retainedContentKeyStore.retain(any(), any(), any()) } just Runs

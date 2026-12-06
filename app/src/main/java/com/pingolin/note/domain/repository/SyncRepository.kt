@@ -749,6 +749,9 @@ class SyncRepository @Inject constructor(
         }
 
         tryDirect(vaultKeyB64)?.let { return it }
+        // Sealed under vault key v2 by a newer client of this account: the key in use too, so
+        // tried before any recovered one (post-quantum reader, VaultV2).
+        com.pingolin.note.collab.VaultV2.forCurrentB64(vaultKeyB64)?.let { v2 -> tryDirect(v2)?.let { return it } }
 
         // A legacy note is encrypted under the vault key ITSELF, so a
         // password reset takes it out exactly like the wrapped-key

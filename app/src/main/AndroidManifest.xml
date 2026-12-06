@@ -10,6 +10,19 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Voice recordings in a note (note-ui lib/voiceRecording): asked for the
+         first time Record is pressed, granted to the note page only
+         (WebPermissionPolicy). The WebView's audio capture needs both. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- The camera beside the file picker (WebAppActivity.cameraIntent):
+         Android 11+ hides other apps from resolveActivity without this. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
 
     <application
         android:name=".NoteApplication"
@@ -41,19 +54,31 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- No image/* filter, deliberately. Nothing hands a received content
-                 URI to the page's attachment upload
-                 (WebAppActivity.onShowFileChooser only answers a picker the PAGE
-                 opened), so declaring the filter would put Note in the share sheet
-                 and then drop the image silently; the very loss PendingShareStore
-                 exists to prevent for text. -->
+            <!-- Files shared into the app: photos, videos and PDFs, one or
+                 several. MainActivity copies them at once (the right to read
+                 them ends with the share) into SharedInStore and opens
+                 /new#shared=<id>; the page reads them through the save
+                 channel and adds them to a new note as it adds a pick. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
         </activity>
 
-        <!-- Auth / login + sign-up activity. exported=true so the
-             verify-email deep links can re-launch it from the
-             browser. singleTop so an already-running instance
-             handles the new intent in onNewIntent instead of
-             stacking. -->
+        <!-- Auth / login + sign-up activity. Not exported: only the app
+             opens it, and the verification email opens the account site,
+             not the app. singleTop so an already-running instance handles
+             the new intent in onNewIntent instead of stacking. -->
         <!-- adjustResize, not the platform default: with no mode declared the
              window keeps its full height with the IME up (observed on API 30),
              which puts part of "Sign In" and ALL of "Sign Up" / "Forgot your
@@ -64,33 +89,10 @@
              a phone-first user the way back into a locked-out account exists. -->
         <activity
             android:name=".ui.auth.AuthActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.PingolinNote">
-            <!-- HTTPS verify-email deep link: auto-verified via
-                 the assetlinks.json served by the auth host. -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="${authDeepLinkHost}"
-                    android:pathPrefix="/verify-email" />
-            </intent-filter>
-            <!-- Custom-scheme fallback for environments where the
-                 https handler isn't registered (older Android,
-                 alternate browsers). -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="note"
-                    android:host="verify-email" />
-            </intent-filter>
-        </activity>
+            android:theme="@style/Theme.PingolinNote" />
 
         <!-- There is no native import Activity: import runs in the page (Settings
              → Import notes). The parsers and ImportRepository are deliberately

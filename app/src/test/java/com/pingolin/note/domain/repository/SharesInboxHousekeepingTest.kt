@@ -1457,8 +1457,11 @@ class SharesInboxHousekeepingTest {
                     runBlocking { r.wipeIsStarting() }
                     rowsWhenTheWipeBegan.set(dao.written.size)
                 }
-                // Long enough for a wipe that CAN begin to have begun.
-                try { wipe!!.get(400, TimeUnit.MILLISECONDS) } catch (_: java.util.concurrent.TimeoutException) {}
+                // Long enough for a wipe that CAN begin to have begun, on a busy build host too: with
+                // 400 ms the common pool sometimes had not started the wipe at all, the refresh went
+                // on to a second row, and the test failed though nothing was wrong (12-05, twice).
+                // A correct wipe waits for the row, so this wait always runs out.
+                try { wipe!!.get(2000, TimeUnit.MILLISECONDS) } catch (_: java.util.concurrent.TimeoutException) {}
             }
             me
         }

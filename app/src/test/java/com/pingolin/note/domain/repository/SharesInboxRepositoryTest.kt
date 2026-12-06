@@ -20,6 +20,7 @@ package com.pingolin.note.domain.repository
 
 import com.pingolin.note.collab.NoteCrypto
 import com.pingolin.note.collab.WrapVerify
+import com.pingolin.note.collab.ShareSealChecker
 import com.pingolin.note.data.local.dao.ItemDao
 import com.pingolin.note.data.local.entity.ItemEntity
 import com.pingolin.note.data.remote.api.NoteApi
@@ -935,6 +936,178 @@ class SharesInboxRepositoryTest {
         coVerify(exactly = 1) { itemDao.upsert(match { it.id == ITEM_GOOD }) }
     }
 
+    // =============================================================================
+    // POST-QUANTUM: the X-Wing seal beside a share's box is checked only for a
+    // pin-verified share, under the pinned key. Another key inside drops the share
+    // like a bad signature; a seal set aside (no root, or it does not verify or
+    // open) leaves the box standing.
+    // =============================================================================
+
+    private val sealAsked = mutableListOf<List<Any>>()
+    /** What each seal check or open was given for the ML-DSA half: the half, the pinned key. */
+    private val halfAsked = mutableListOf<List<String?>>()
+
+    private fun repositoryCheckingSeals(verdict: String) = SharesInboxRepository(
+        noteApi, sessionManager, noteCrypto, itemDao, pinStore, genFloorStore, previousIdentities,
+        javax.inject.Provider { notebookInvites },
+        ShareSealChecker { key, seal, signature, signer, sender, recipient, item, generation, half, signerMldsa ->
+            sealAsked += listOf(key.toList(), seal, signature, signer, sender, recipient, item, generation)
+            halfAsked += listOf(half, signerMldsa)
+            verdict
+        },
+    )
+
+    /** One verified share in the inbox, from a pinned sender unless [pinnedSender] is false, with a seal unless [sealed] is false. */
+    private fun oneShare(sealed: Boolean = true, pinnedSender: Boolean = true) {
+        every { sessionManager.getSharingPrivateKey() } returns testPrivB64
+        every { sessionManager.getUserId() } returns myUserId
+        every { pinStore.getPinned(any(), myUserId) } returns
+            if (pinnedSender) SenderKeyPinStore.PinRecord("aa".repeat(32), "cc".repeat(32), 0L) else null
+        val share = inbox("s1", ITEM_1, wrapped = "sealed", ownerEmail = "a@b.c", sig = "ff".repeat(64)).let {
+            if (sealed) it.copy(pqWrappedKey = "c2VhbA==", pqWrapSignature = "ee".repeat(64)) else it
+        }
+        coEvery { noteApi.listInbox() } returns RetrofitResponse.success(
+            ApiResponse(success = true, data = bareList(listOf(share)))
+        )
+        stubLookup("a@b.c", signing = "aa".repeat(32), sharing = "cc".repeat(32))
+        every { noteCrypto.verifyNoteShareWrapGen(any(), any(), any(), any(), any(), any(), any()) } returns WrapVerify(true, 1u)
+        every { noteCrypto.openSeal("sealed", any()) } answers { testContentKey.copyOf() }
+        every { noteCrypto.decryptNoteWithContentKeyV2("nonce", "enc", any(), ITEM_1) } returns """{"title":"ok"}"""
+    }
+
+    @Test
+    fun `refresh_pinnedSender_sealHoldingAnotherKey_dropped`() = runTest {
+        oneShare()
+        val repo = repositoryCheckingSeals("another")
+
+        val n = repo.refresh()
+
+        // Asked under the PINNED signing key, for this account, at the share's generation…
+        assertEquals(
+            listOf(listOf<Any>(
+                testContentKey.toList(), "c2VhbA==", "ee".repeat(64), "aa".repeat(32),
+                "00000000-0000-0000-0000-000000000001", myUserId, ITEM_1, 1u,
+            )),
+            sealAsked,
+        )
+        // …and dropped like a bad signature: not visible, no content key, nothing materialised.
+        assertEquals(0, n)
+        assertNull(repo.getContentKey(ITEM_1))
+        verify { sessionManager.setInboxShareIds(emptySet()) }
+        coVerify(exactly = 0) { itemDao.upsert(any()) }
+    }
+
+    @Test
+    fun `refresh_pinnedSender_sealSameOrSetAside_theBoxStands`() = runTest {
+        for (verdict in listOf("same", "aside")) {
+            oneShare()
+            val repo = repositoryCheckingSeals(verdict)
+            assertEquals(verdict, 1, repo.refresh())
+            assertNotNull(verdict, repo.getContentKey(ITEM_1))
+        }
+        assertEquals(2, sealAsked.size)
+        coVerify(exactly = 2) { itemDao.upsert(match { it.id == ITEM_1 }) }
+    }
+
+    /** A served ML-DSA half goes to the seal check with the ML-DSA key pinned for the sender. */
+    @Test
+    fun `refresh_aSealsMlDsaHalf_goesToTheCheck_withTheSendersPinnedMlDsaKey`() = runTest {
+        oneShare()
+        val served = inbox("s1", ITEM_1, wrapped = "sealed", ownerEmail = "a@b.c", sig = "ff".repeat(64))
+            .copy(pqWrappedKey = "c2VhbA==", pqWrapSignature = "ee".repeat(64), pqWrapSignatureMldsa = "dd".repeat(3309))
+        coEvery { noteApi.listInbox() } returns RetrofitResponse.success(ApiResponse(success = true, data = bareList(listOf(served))))
+        every { pinStore.pinnedMldsa("00000000-0000-0000-0000-000000000001", myUserId) } returns "bb".repeat(1952)
+        val repo = repositoryCheckingSeals("same")
+
+        assertEquals(1, repo.refresh())
+
+        assertEquals(listOf(listOf("dd".repeat(3309), "bb".repeat(1952))), halfAsked)
+    }
+
+    /** No half (an older writer): nothing is asked of the pin store, and the check gets none. */
+    @Test
+    fun `refresh_aSealWithoutAHalf_asksNoMlDsaKey`() = runTest {
+        oneShare()
+        val repo = repositoryCheckingSeals("same")
+
+        assertEquals(1, repo.refresh())
+
+        assertEquals(listOf(listOf<String?>(null, null)), halfAsked)
+        verify(exactly = 0) { pinStore.pinnedMldsa(any(), any()) }
+    }
+
+    // Seals alone: a share whose key is only the seal, asked for with the root, opened
+    // from the seal under the pinned key; from a pinned sender, one that does not open
+    // is dropped like a bad signature.
+
+    private val openAsked = mutableListOf<List<Any>>()
+
+    private fun repositoryOpeningSeals(opensTo: ByteArray?) = SharesInboxRepository(
+        noteApi, sessionManager, noteCrypto, itemDao, pinStore, genFloorStore, previousIdentities,
+        javax.inject.Provider { notebookInvites },
+        ShareSealChecker.NONE,
+        object : com.pingolin.note.collab.ShareSealOpener {
+            override fun canOpen() = true
+            override fun open(
+                sealBase64: String, signatureHex: String, signerHex: String, senderUserId: String,
+                recipientUserId: String, itemId: String, generation: UInt, mldsaHalfHex: String?, signerMldsaHex: String?,
+            ): ByteArray? {
+                openAsked += listOf(sealBase64, signatureHex, signerHex, senderUserId, recipientUserId, itemId, generation)
+                halfAsked += listOf(mldsaHalfHex, signerMldsaHex)
+                return opensTo?.copyOf()
+            }
+        },
+    )
+
+    private fun oneShareSealedAlone() {
+        every { sessionManager.getSharingPrivateKey() } returns testPrivB64
+        every { sessionManager.getUserId() } returns myUserId
+        every { pinStore.getPinned(any(), myUserId) } returns SenderKeyPinStore.PinRecord("aa".repeat(32), "cc".repeat(32), 0L)
+        val share = inbox("s1", ITEM_1, wrapped = null, ownerEmail = "a@b.c")
+            .copy(pqWrappedKey = "c2VhbA==", pqWrapSignature = "ee".repeat(64))
+        coEvery { noteApi.listInbox(any(), any(), any(), 1) } returns RetrofitResponse.success(
+            ApiResponse(success = true, data = bareList(listOf(share)))
+        )
+        stubLookup("a@b.c", signing = "aa".repeat(32), sharing = "cc".repeat(32))
+        every { noteCrypto.decryptNoteWithContentKeyV2("nonce", "enc", any(), ITEM_1) } returns """{"title":"ok"}"""
+    }
+
+    @Test
+    fun `refresh_aShareSealedAlone_isAskedFor_andOpenedFromItsSealUnderThePinnedKey`() = runTest {
+        oneShareSealedAlone()
+        val repo = repositoryOpeningSeals(testContentKey)
+
+        assertEquals(1, repo.refresh())
+
+        assertEquals(
+            listOf(listOf<Any>("c2VhbA==", "ee".repeat(64), "aa".repeat(32), "00000000-0000-0000-0000-000000000001", myUserId, ITEM_1, 1u)),
+            openAsked,
+        )
+        assertNotNull(repo.getContentKey(ITEM_1))
+        verify(exactly = 0) { noteCrypto.openSeal(any(), any()) }
+        coVerify(exactly = 1) { itemDao.upsert(match { it.id == ITEM_1 }) }
+    }
+
+    @Test
+    fun `refresh_aShareSealedAlone_fromAPinnedSender_thatDoesNotOpen_isDropped`() = runTest {
+        oneShareSealedAlone()
+        val repo = repositoryOpeningSeals(null)
+
+        assertEquals(0, repo.refresh())
+
+        assertNull(repo.getContentKey(ITEM_1))
+        coVerify(exactly = 0) { itemDao.upsert(any()) }
+    }
+
+    @Test
+    fun `refresh_aShareWithoutASeal_orFromAnUnpinnedSender_isNotChecked`() = runTest {
+        oneShare(sealed = false)
+        assertEquals(1, repositoryCheckingSeals("another").refresh())
+        oneShare(pinnedSender = false)
+        assertEquals(1, repositoryCheckingSeals("another").refresh())
+        assertEquals(emptyList<List<Any>>(), sealAsked)
+    }
+
     @Test
     fun `refresh_firstUse_noPin_unsignedWrap_stillMaterializesAndPins`() = runTest {
         every { sessionManager.getSharingPrivateKey() } returns testPrivB64
@@ -1288,14 +1461,15 @@ class SharesInboxRepositoryTest {
         val names = method.parameterAnnotations.mapNotNull { on ->
             on.filterIsInstance<retrofit2.http.Query>().singleOrNull()?.value
         }
-        assertEquals(listOf("before", "before_id", "page_info"), names)
+        // seal_alone: asked only by a device that opens a share sealed alone.
+        assertEquals(listOf("before", "before_id", "page_info", "seal_alone"), names)
 
         every { sessionManager.getSharingPrivateKey() } returns testPrivB64
-        coEvery { noteApi.listInbox(any(), any(), any()) } returns RetrofitResponse.success(
+        coEvery { noteApi.listInbox(any(), any(), any(), any()) } returns RetrofitResponse.success(
             ApiResponse(success = true, data = inboxPage(emptyList(), hasMore = false))
         )
         repository.refresh()
-        coVerify(exactly = 1) { noteApi.listInbox(null, null, true) }
+        coVerify(exactly = 1) { noteApi.listInbox(null, null, true, null) }
     }
 
     /** A page like this ends the reading: taking the cursor from it before the emptiness check

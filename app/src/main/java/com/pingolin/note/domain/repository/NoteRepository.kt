@@ -864,6 +864,15 @@ class NoteRepository @Inject constructor(
                 putResp != null && putResp.code() == 409 && sharedKey == null -> {
                     if (resolveConflictKeepBoth(item, vaultBytes)) succeeded++
                 }
+                // 403 parent_approval_needed: the account waits for a parent
+                // (note-backend's parent gate). Not "never": the edit stays
+                // dirty, so it goes up once a parent approves, and a note
+                // written on the lock screen is not left on this phone alone.
+                putResp != null && putResp.code() == 403 &&
+                    com.pingolin.note.data.remote.dto.ApiErrors.codeOf(putResp) ==
+                    com.pingolin.note.data.remote.dto.ApiErrors.PARENT_APPROVAL_NEEDED -> {
+                    android.util.Log.w("NoteRepository", "PUT ${item.id} waits for a parent's approval; kept for later")
+                }
                 // 403 = the server will NEVER accept this write (view-only
                 // share edited before the editor's read-only gate resolved,
                 // or access revoked). Give up: clear the flag so the row

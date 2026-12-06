@@ -198,8 +198,17 @@ data class SrpRegistrationData(
 /**
  * SRP client session for the authentication handshake.
  */
-class SrpClientSession {
+class SrpClientSession(
+    /**
+     * Post-quantum sign-in: the login key from the bcrypt output, the SDK's derivation (the
+     * same as the account site's). Null when it can't be derived (a JVM unit test has no SDK
+     * library): this sign-in then sends no key, which is plain SRP.
+     */
+    private val loginKeyOf: (String) -> String? = { runCatching { uniffi.pingolin_mobile.loginKeyFromBcrypt(it) }.getOrNull() },
+) {
     private val random = SecureRandom()
+    // The login key from step 1's bcrypt output; step 2 hands it out beside the proof.
+    private var loginKey: String? = null
 
     private lateinit var privateKey: BigInteger
     private lateinit var publicKey: BigInteger
@@ -220,8 +229,9 @@ class SrpClientSession {
         this.email = email.lowercase()
 
         this.preprocessedPassword = if (bcryptSalt != null) {
-            SrpClient.bcryptPreprocess(password, bcryptSalt)
+            SrpClient.bcryptPreprocess(password, bcryptSalt).also { loginKey = loginKeyOf(it) }
         } else {
+            loginKey = null
             password
         }
 
@@ -276,6 +286,7 @@ class SrpClientSession {
         return SrpStep2Result(
             clientPublic = Base64.encodeToString(SrpClient.bigIntToBytes(publicKey), Base64.NO_WRAP),
             clientProof = Base64.encodeToString(clientProofM1, Base64.NO_WRAP),
+            loginKey = loginKey,
         )
     }
 
@@ -300,4 +311,6 @@ class SrpClientSession {
 data class SrpStep2Result(
     val clientPublic: String,
     val clientProof: String,
+    /** The login key to send beside the proof, if step 1 derived one. */
+    val loginKey: String? = null,
 )

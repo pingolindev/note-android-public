@@ -35,6 +35,7 @@ import com.pingolin.note.util.SessionManager
 import com.pingolin.note.worker.SyncWorker
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class NoteApplication : Application(), Configuration.Provider {
@@ -45,6 +46,12 @@ class NoteApplication : Application(), Configuration.Provider {
     /** Needed at process start for [applyTheme] only, see the comment there. */
     @Inject
     lateinit var sessionManager: SessionManager
+
+    /** Asked only for the vault key v2 reading (VaultV2Writes), so built only then. */
+    @Inject
+    lateinit var authApi: dagger.Lazy<com.pingolin.note.data.remote.api.AuthApi>
+
+    private val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /** The API client's trust, for AuthMePrefetch's own connection (CompromisedKeys). */
     @Inject
@@ -73,6 +80,38 @@ class NoteApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+
+        // Note vault key v2 (post-quantum reader): native reads under the current vault key try
+        // the v2 derived from the stored root next.
+        com.pingolin.note.collab.VaultV2.session = { sessionManager.getMasterKey() to sessionManager.getPqRoot() }
+        // And native writes under the vault key go under v2 once every session of the account
+        // reads it, as Note web decides (VaultV2Writes): a reading of GET /auth/me's pq_reads for
+        // this account, asked for when the one held is missing or older than ten minutes.
+        com.pingolin.note.collab.VaultV2Writes.scope = appScope
+        com.pingolin.note.collab.VaultV2Writes.fetchNoteReads = {
+            val me = sessionManager.getUserId()
+            val r = authApi.get().getCurrentUser()
+            val user = if (r.isSuccessful) r.body()?.data else null
+            if (me != null && user != null && user.id.equals(me, ignoreCase = true)) user.pqReads?.note else null
+        }
+        if (sessionManager.isLoggedIn()) com.pingolin.note.collab.VaultV2Writes.refresh()
+
+        // The session's post-quantum readiness, said again at each start: an update may have
+        // brought a bit it has not reported yet (such as bit 32), and sign-in alone would leave a
+        // long-lived session without it. Only with the root; bits only grow within a session. In
+        // the background, bounded and non-fatal.
+        if (sessionManager.isLoggedIn() && sessionManager.getPqRoot() != null) {
+            appScope.launch {
+                val reads = com.pingolin.note.collab.PqWriters.pqReadsToReport(
+                    holdsRoot = true, writersOn = com.pingolin.note.collab.PqWriters.enabled(),
+                )
+                runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                        authApi.get().reportPqReads(com.pingolin.note.data.remote.dto.PqReadsRequest(reads, "note-app"))
+                    }
+                }
+            }
+        }
 
         // Whole-app background detection for the app lock. When the
         // count of STARTED activities drops to zero the app truly

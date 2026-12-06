@@ -168,7 +168,7 @@ class SingleNoteWidgetProvider : AppWidgetProvider() {
 
                     val body = NotificationDetail.widgetPreview(
                         level,
-                        extractBody(note.decryptedContent),
+                        WidgetText.plain(extractBody(note.decryptedContent), limit = 1000),
                     ) ?: ""
                     views.setTextViewText(R.id.widget_single_body, body)
 

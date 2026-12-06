@@ -222,7 +222,8 @@ class UserMetadataStore @Inject constructor(
         // Same choke-point rule as decryptMetadata: the seal is SDK work and
         // this path is reached from pin/notebook writes on Main.
         val encrypted = withContext(Dispatchers.Default) {
-            runCatching { noteCrypto.encryptNoteWithContentKey(jsonOut, vaultBytes) }.getOrNull()
+            // Sealed straight under the vault key: under v2 once the account reads it.
+            runCatching { noteCrypto.encryptNoteWithContentKey(jsonOut, com.pingolin.note.collab.VaultV2.forWrite(vaultBytes)) }.getOrNull()
         } ?: return false
 
         if (metaItem != null) {

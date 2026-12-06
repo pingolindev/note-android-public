@@ -40,6 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.*
+import com.pingolin.note.data.remote.dto.ApiResponse
+import io.mockk.coEvery
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -200,6 +202,41 @@ class AuthViewModelTest {
 
         assertEquals(AuthUiState.Success, vm.uiState.value)
         verify(exactly = 0) { sessionManager.clearAuthOnly() }
+    }
+
+    @Test
+    fun `a sign-in publishes the X-Wing key and then the ML-DSA key, which waits for the first`() = runTest {
+        every { sessionManager.getUserId() } returns U1
+        keysPresent()
+        every { cryptoManager.hasPqRoot() } returns true
+        every { cryptoManager.accountKemKeyPublication(U1) } returns uniffi.pingolin_mobile.KemKeyPublication("kem", "kem-sig")
+        every { cryptoManager.accountMldsaKeyPublication(U1) } returns
+            uniffi.pingolin_mobile.MlDsaKeyPublication("mldsa", "ed-sig", "mldsa-sig")
+        coEvery { authApi.publishKemKey(any()) } returns retrofit2.Response.success(ApiResponse(success = true, data = Unit))
+        coEvery { authApi.publishMldsaKey(any()) } returns retrofit2.Response.success(ApiResponse(success = true, data = Unit))
+
+        vm.bootstrapSession("a@b.c", "pw", step2())
+
+        assertEquals(AuthUiState.Success, vm.uiState.value)
+        io.mockk.coVerify(ordering = io.mockk.Ordering.ORDERED) {
+            authApi.publishKemKey(com.pingolin.note.data.remote.dto.KemKeyRequest("kem", "kem-sig"))
+            authApi.publishMldsaKey(com.pingolin.note.data.remote.dto.MldsaKeyRequest("mldsa", "ed-sig", "mldsa-sig"))
+        }
+    }
+
+    @Test
+    fun `a refused X-Wing key keeps the ML-DSA key back and the sign-in goes through`() = runTest {
+        every { sessionManager.getUserId() } returns U1
+        keysPresent()
+        every { cryptoManager.hasPqRoot() } returns true
+        every { cryptoManager.accountKemKeyPublication(U1) } returns uniffi.pingolin_mobile.KemKeyPublication("kem", "kem-sig")
+        coEvery { authApi.publishKemKey(any()) } returns retrofit2.Response.error(409, "{}".toResponseBody(null))
+
+        vm.bootstrapSession("a@b.c", "pw", step2())
+
+        assertEquals(AuthUiState.Success, vm.uiState.value)
+        io.mockk.coVerify(exactly = 0) { authApi.publishMldsaKey(any()) }
+        verify(exactly = 0) { cryptoManager.accountMldsaKeyPublication(any()) }
     }
 
     // --- The account id is canonical, and one that isn't a UUID signs nobody in ---
@@ -545,6 +582,72 @@ class AuthViewModelTest {
         assertFalse(AuthViewModel.canAnswerTwoFactor(emptyList()))
         // An older server that lists no methods keeps the code box.
         assertTrue(AuthViewModel.canAnswerTwoFactor(null))
+    }
+
+    /**
+     * Post-quantum sign-in: with a bcrypt salt, step 1 derives the login key (the SDK's
+     * derivation) and step 2 sends it beside the proof; an answer without a server proof stands
+     * only after a key was sent. [bcryptSalt] null = no key.
+     */
+    private suspend fun signInAnsweredWithoutAProof(bcryptSalt: String?): Pair<AuthUiState, com.pingolin.note.data.remote.dto.SrpStep2Request> {
+        mockkStatic(android.util.Base64::class)
+        every { android.util.Base64.decode(any<String>(), any<Int>()) } answers {
+            java.util.Base64.getDecoder().decode(firstArg<String>())
+        }
+        every { android.util.Base64.encodeToString(any<ByteArray>(), any<Int>()) } answers {
+            java.util.Base64.getEncoder().encodeToString(firstArg<ByteArray>())
+        }
+        every { rateLimiter.checkAttempt(any()) } returns com.pingolin.note.util.RateLimitResult.Allowed
+        mockkStatic("uniffi.pingolin_mobile.Pingolin_mobileKt")
+        every { uniffi.pingolin_mobile.loginKeyFromBcrypt(any()) } returns "LK"
+        every { uniffi.pingolin_mobile.srpVerifyServerProof(any(), any(), any(), any(), any()) } returns false
+        val b64 = { bytes: ByteArray -> java.util.Base64.getEncoder().encodeToString(bytes) }
+        coEvery { authApi.srpStep1(any()) } returns retrofit2.Response.success(
+            com.pingolin.note.data.remote.dto.ApiResponse(
+                success = true,
+                data = com.pingolin.note.data.remote.dto.SrpStep1Response(
+                    salt = b64(ByteArray(16) { 1 }),
+                    serverPublic = b64(byteArrayOf(2)),
+                    sessionId = "s1",
+                    bcryptSalt = bcryptSalt,
+                ),
+            ),
+        )
+        val sent = io.mockk.slot<com.pingolin.note.data.remote.dto.SrpStep2Request>()
+        coEvery { authApi.srpStep2(capture(sent)) } returns retrofit2.Response.success(
+            com.pingolin.note.data.remote.dto.ApiResponse(
+                success = true,
+                data = com.pingolin.note.data.remote.dto.SrpStep2Response(
+                    serverProof = null,
+                    user = null,
+                    accessToken = null,
+                    refreshToken = null,
+                    kdfParams = null,
+                    encryptedKeys = null,
+                    requires2fa = true,
+                    twoFactorToken = "tf-token",
+                    availableMethods = listOf("totp"),
+                ),
+            ),
+        )
+        vm.login("a@b.c", "pw")
+        val settled = vm.uiState.first { it != AuthUiState.Loading && it != AuthUiState.Idle }
+        return settled to sent.captured
+    }
+
+    @Test
+    fun `login_sendsItsLoginKey_andAnAnswerWithoutAServerProofStandsOnlyAfterOne`() = runTest {
+        val (settled, sent) = signInAnsweredWithoutAProof(bcryptSalt = "\$2a\$04\$abcdefghijklmnopqrstuu")
+        assertEquals("LK", sent.loginKey)
+        assertTrue(settled is AuthUiState.TwoFactorRequired)
+        io.mockk.verify(exactly = 0) { uniffi.pingolin_mobile.srpVerifyServerProof(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `login_anAnswerWithoutAServerProof_afterNoKeyWasSent_isAFailedProof`() = runTest {
+        val (settled, sent) = signInAnsweredWithoutAProof(bcryptSalt = null)
+        assertEquals(null, sent.loginKey)
+        assertFalse(settled is AuthUiState.TwoFactorRequired)
     }
 
     @Test
@@ -1007,15 +1110,6 @@ class AuthViewModelTest {
 
     @Test
     fun `the email checks say what didn't happen`() = runTest {
-        coEvery { authApi.verifyEmail(any()) } returns refusedWith(400) andThen refusedWith(429, "rate_limited")
-        vm.verifyEmail("a-verification-token-of-length")
-        assertEquals(AuthUiState.Error(AuthViewModel.COULD_NOT_VERIFY_EMAIL), vm.uiState.first { it is AuthUiState.Error })
-        vm.verifyEmail("a-verification-token-of-length")
-        assertEquals(AuthUiState.Error(com.pingolin.note.data.remote.dto.ApiErrors.TOO_MANY), vm.uiState.value)
-        coEvery { authApi.verifyEmail(any()) } throws java.net.SocketTimeoutException("timeout")
-        vm.verifyEmail("a-verification-token-of-length")
-        assertEquals(AuthUiState.Error(com.pingolin.note.util.UNREACHABLE_TEXT), vm.uiState.value)
-
         every { sessionManager.getEmail() } returns "a@b.c"
         coEvery { authApi.resendVerification() } returns refusedWith(400)
         vm.resendVerificationEmail()
