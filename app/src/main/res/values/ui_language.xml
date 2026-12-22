@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The language this folder's words are in, as a language tag: what the shell tells the web page the app's own
+     screens are in (window.__pingolinDevice.language), so the page and the screens never differ. A tag, not a
+     translation: kept out of strings.xml and its tools; LocaleCoverageTest holds each folder's to its name. -->
+<resources>
+    <string name="ui_language">en</string>
+</resources>

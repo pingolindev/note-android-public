@@ -45,6 +45,11 @@
       "license_url": "https://developer.android.com/studio/terms",
       "note": "Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence."
     },
+    "com.google.android.play:age-signals": {
+      "license": "Play Age Signals API Terms of Service",
+      "license_url": "https://developer.android.com/google/play/age-signals/overview",
+      "note": "Proprietary Google component that reads the age range Google Play shares where a state law requires it (gms builds only)."
+    },
     "com.google.android.play:core-common": {
       "license": "Play Core Software Development Kit Terms of Service",
       "license_url": "https://developer.android.com/guide/playcore/license",
@@ -84,6 +89,12 @@
       "license": "Apache-2.0",
       "license_url": "https://www.openssl.org/source/license.html",
       "note": "SQLCipher links OpenSSL statically for its cryptographic primitives; the exact build is identified by the version banner inside the shipped binary ('OpenSSL 3.0.16 11 Feb 2025'). OpenSSL 3.x is Apache-2.0."
+    },
+    "BoringSSL": {
+      "within": "org.conscrypt:conscrypt-android (libconscrypt_jni.so)",
+      "license": "Apache-2.0",
+      "license_url": "https://boringssl.googlesource.com/boringssl/+/refs/heads/main/LICENSE",
+      "note": "Conscrypt's native library is built from BoringSSL, Google's fork of OpenSSL, which does the TLS handshake and its key exchange for the app's own connections. BoringSSL is Apache-2.0."
     }
   },
   "vendored": {},
@@ -101,6 +112,7 @@
     "Apache License 2.0": "Apache-2.0",
     "Apache 2.0": "Apache-2.0",
     "Apache2": "Apache-2.0",
+    "Apache 2": "Apache-2.0",
     "BSD 2-Clause License": "BSD-2-Clause",
     "BSD 3-Clause License": "BSD-3-Clause",
     "The MIT License": "MIT",

@@ -18,6 +18,7 @@
 
 package com.pingolin.note.util
 
+import com.pingolin.note.R
 import android.content.Context
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
@@ -62,8 +63,8 @@ class BiometricAuthManager @Inject constructor(
      */
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "Authenticate",
-        subtitle: String = "Use your biometric credential to continue",
+        title: String = activity.getString(R.string.biometric_default_title),
+        subtitle: String = activity.getString(R.string.biometric_default_subtitle),
         onSuccess: () -> Unit,
         onError: (errorCode: Int, errorMessage: String) -> Unit,
     ) {

@@ -80,12 +80,15 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        // The dispatcher always sends type="tickle" and carries the event
-        // in `kind` ("reminder" | "share" | "notebook_share" | "sync" |
-        // "finish_shares"), so `kind`
-        // MUST be branched on first, see [NoteTickleHandler.handle].
+        // The dispatcher always sends type="tickle" and carries the
+        // event in `kind` ("reminder" | "share" | "notebook_share" |
+        // "sync" | "finish_shares" | "board_card"), so `kind` MUST
+        // be branched on first: see [NoteTickleHandler.handle].
         val type = message.data[KEY_TYPE]
         val kind = message.data[KEY_KIND]
+        val refId = message.data[KEY_REF_ID]
+        // A store age check holds the app: a push wakes nothing (no sync, no notification).
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(applicationContext, sessionManager.getUserId())) return
         when (val tag = kind ?: type) {
             "share", ShareNotice.NOTEBOOK_KIND -> {
                 // A note (or a notebook) has just been shared with this user. The payload
@@ -97,7 +100,7 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
                 // Device-local "Shared notes" category (Settings → Notification
                 // categories). Off → skip the local notification; the inbox
                 // still syncs, we just don't tap the tray.
-                if (sessionManager.areShareNotificationsEnabled()) {
+                if (com.pingolin.note.minorpush.MinorPushes.mayShowShare(sessionManager)) {
                     serviceScope.launch { showShareNotification(tag) }
                 }
             }
@@ -125,10 +128,17 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
                 com.pingolin.note.domain.repository.InvitationFinisher.wanted()
                 com.pingolin.note.worker.SyncWorker.enqueueImmediateSync(applicationContext)
             }
+            BoardCardNotice.KIND -> {
+                // Someone gave this person a card on a board: "a card was assigned
+                // to you", opening the note `refId` names. Nothing else is read
+                // from the push; the "Shared notes" category gates it.
+                Log.d(TAG, "Board card push received")
+                BoardCardNotice.deliver(applicationContext, sessionManager, refId)
+            }
             "reminder", "tickle" -> {
                 // Device-local "Reminders" category (Settings → Notification
                 // categories). Off → don't fetch/post on this device.
-                if (sessionManager.areReminderNotificationsEnabled()) {
+                if (com.pingolin.note.minorpush.MinorPushes.mayShowReminderPush(sessionManager)) {
                     Log.d(TAG, "Tickle received — fetching pending reminders")
                     serviceScope.launch { fetchAndShowNotifications() }
                 }
@@ -139,16 +149,20 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
 
     private suspend fun syncTokenWithBackend(token: String) {
         try {
+            // A minor's app says whether the device is in Vermont with every registration.
+            val vermont = com.pingolin.note.minorpush.MinorPushes.registrationVermont(sessionManager)
             val response = noteApi.registerFcmDevice(
                 RegisterFcmRequest(
                     deviceId = sessionManager.getOrCreateDeviceId(),
                     fcmToken = token,
                     platform = "android",
                     appVersion = BuildConfigSafe.versionName(this),
+                    vermont = vermont,
                 )
             )
             if (response.isSuccessful) {
                 sessionManager.setPushTokenSynced(true)
+                com.pingolin.note.minorpush.MinorPushes.registered(sessionManager, vermont)
                 Log.d(TAG, "FCM token registered with the server")
             } else {
                 Log.w(TAG, "FCM register failed: ${response.code()}")
@@ -171,8 +185,8 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(ShareNotice.title(kind))
-            .setContentText(ShareNotice.text(kind))
+            .setContentTitle(ShareNotice.title(this, kind))
+            .setContentText(ShareNotice.text(this, kind))
             .setSmallIcon(R.drawable.ic_notification)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
@@ -198,12 +212,12 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
             if (reminders.isEmpty()) return
 
             val count = reminders.size
-            val title = if (count == 1) "Reminder" else "$count reminders"
+            val title = ShareNotice.remindersTitle(this, count)
             // A single pending reminder deep-links straight to its note (the
             // item id is opaque, no E2EE content leaks). With several we
             // can't pick one, so fall back to just opening the app.
             val singleNoteId = reminders.singleOrNull()?.itemId
-            val body = if (singleNoteId != null) "Tap to open the note" else "Tap to view your notes"
+            val body = ShareNotice.remindersText(this, single = singleNoteId != null)
 
             val intent = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -242,6 +256,7 @@ class NoteFirebaseMessagingService : FirebaseMessagingService() {
         private const val TAG = "NoteFCM"
         private const val KEY_TYPE = "type"
         private const val KEY_KIND = "kind"
+        private const val KEY_REF_ID = "refId"
         private const val CHANNEL_ID = "note_reminders"
         private const val NOTIFICATION_ID = 9_001
         private const val SHARE_NOTIFICATION_ID = 9_002

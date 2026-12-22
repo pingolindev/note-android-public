@@ -29,9 +29,24 @@ package com.pingolin.note.service
 internal object ShareNotice {
     const val NOTEBOOK_KIND = "notebook_share"
 
-    fun title(kind: String?): String =
-        if (kind == NOTEBOOK_KIND) "New notebook shared with you" else "New note shared with you"
+    fun title(context: android.content.Context, kind: String?): String = context.getString(
+        if (kind == NOTEBOOK_KIND) com.pingolin.note.R.string.notif_share_notebook_title else com.pingolin.note.R.string.notif_share_note_title,
+    )
 
-    fun text(kind: String?): String =
-        if (kind == NOTEBOOK_KIND) "Tap to accept or decline it" else "Tap to open Shared with me"
+    fun text(context: android.content.Context, kind: String?): String = context.getString(
+        if (kind == NOTEBOOK_KIND) com.pingolin.note.R.string.notif_share_notebook_text else com.pingolin.note.R.string.notif_share_note_text,
+    )
+
+    /** The pending-reminders notification's title: one, or how many. */
+    fun remindersTitle(context: android.content.Context, count: Int): String =
+        if (count == 1) {
+            context.getString(com.pingolin.note.R.string.notif_reminder_one)
+        } else {
+            context.resources.getQuantityString(com.pingolin.note.R.plurals.notif_reminders_count, count, count)
+        }
+
+    /** Its body: one reminder opens its note, several the app. */
+    fun remindersText(context: android.content.Context, single: Boolean): String = context.getString(
+        if (single) com.pingolin.note.R.string.notif_reminder_open_note else com.pingolin.note.R.string.notif_reminder_open_notes,
+    )
 }

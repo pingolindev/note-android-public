@@ -1421,7 +1421,9 @@ class SharesInboxHousekeepingTest {
             runBlocking { r.wipeIsStarting() }
             rowsWhenTheWipeBegan.set(dao.written.size)
         }
-        Thread.sleep(300)
+        // Until the wipe has begun, however late the pool starts it: a fixed wait let the
+        // refresh go on to the next row first on a loaded machine.
+        untilAWipeHasBegun(r)
         assertFalse("it waits for the row that is being written", wipe.isDone)
 
         letItFinish.countDown()
@@ -1444,8 +1446,16 @@ class SharesInboxHousekeepingTest {
     fun `a wipe that arrives between a row's question and its write begins only after that write`() {
         serve(*items.map { share(it) }.toTypedArray())
         val r = repo()
+        // The refresh also starts the ML-DSA pin pass in the background
+        // (ContactMlDsaPinPass), and the pass asks who is signed in too (the pin store
+        // reads the pins of the account). Beside the rows, it could ask first on a loaded
+        // machine: the wipe would then begin outside any row's turn and no row would be
+        // written. Its dispatcher runs nothing here, so the refresh is the one asker.
+        r.mldsaScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.test.StandardTestDispatcher(),
+        )
         val rowsWhenTheWipeBegan = java.util.concurrent.atomic.AtomicInteger(-1)
-        var wipe: CompletableFuture<Void>? = null
+        var wipe: kotlinx.coroutines.Job? = null
         // The stored ids are written just before the rows are: from there on, the next thing
         // that asks who is signed in is the first row's question.
         var theRowsAreNext = false
@@ -1453,23 +1463,33 @@ class SharesInboxHousekeepingTest {
         every { session.setInboxShareIds(capture(saved)) } answers { storedInboxIds = saved.captured; theRowsAreNext = true }
         every { session.getUserId() } answers {
             if (theRowsAreNext && wipe == null) {
-                wipe = CompletableFuture.runAsync {
-                    runBlocking { r.wipeIsStarting() }
-                    rowsWhenTheWipeBegan.set(dao.written.size)
-                }
-                // Long enough for a wipe that can begin to have begun, on a busy build host too: with
-                // 400 ms the common pool may not start the wipe at all, the refresh then goes
-                // on to a second row, and the test fails though nothing is wrong.
-                // A correct wipe waits for the row, so this wait always runs out.
-                try { wipe!!.get(2000, TimeUnit.MILLISECONDS) } catch (_: java.util.concurrent.TimeoutException) {}
+                // The wipe begins here, inside the row's question, as a sign-out on another thread
+                // would: UNDISPATCHED runs its first step (begun) on this thread before launch
+                // returns, and the wipe then waits for the row's turn, which this thread holds.
+                wipe = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+                    .launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        r.wipeIsStarting()
+                        rowsWhenTheWipeBegan.set(dao.written.size)
+                    }
+                assertTrue("the wipe has begun", r.wipeUnderWay)
+                assertFalse("the wipe's start waits for this row", wipe!!.isCompleted)
             }
             me
         }
         assertEquals("the refresh is stopped by the wipe", 0, runBlocking { r.refresh() })
-        wipe!!.get(10, TimeUnit.SECONDS)
+        runBlocking { kotlinx.coroutines.withTimeout(10_000) { wipe!!.join() } }
         assertEquals("one row was written, the one whose question had been asked", 1, dao.written.size)
         assertEquals("and it was in the table before the wipe began", dao.written.size, rowsWhenTheWipeBegan.get())
         r.wipeIsOver()
+    }
+
+    /** Waits until a wipe begun on another thread has begun ([SharesInboxRepository.wipeIsStarting]'s first step), however late its thread starts. */
+    private fun untilAWipeHasBegun(r: SharesInboxRepository) {
+        val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!r.wipeUnderWay) {
+            check(System.nanoTime() < giveUp) { "the wipe never began" }
+            Thread.sleep(1)
+        }
     }
 
     /** A refresh whose first row write is held by the test: [first] is set when it is under way, [letGo] lets it finish. */
@@ -1530,7 +1550,7 @@ class SharesInboxHousekeepingTest {
         val r = repo()
         val held = aRefreshWhoseFirstWriteIsHeld(r)
         val wipe = CompletableFuture.runAsync { runBlocking { r.wipeIsStarting() } }
-        Thread.sleep(150)
+        untilAWipeHasBegun(r)
         held.letGo()
         wipe.get(10, TimeUnit.SECONDS)
         held.refresh.get(10, TimeUnit.SECONDS)
@@ -1563,7 +1583,9 @@ class SharesInboxHousekeepingTest {
         while (!r.wipeUnderWay) { check(System.nanoTime() < giveUp); Thread.sleep(1) }
         // The first (a sign-out) is under way too. It waits like the other, on its own thread.
         val first = CompletableFuture.runAsync { runBlocking { r.wipeIsStarting() } }
-        Thread.sleep(150)
+        // Both begun, however late the pool starts the first (a fixed wait could end before).
+        val bothBegun = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (r.wipesUnderWayCount < 2) { check(System.nanoTime() < bothBegun) { "the second wipe never began" }; Thread.sleep(1) }
 
         // The second one's caller goes away while it waits.
         second.cancel()

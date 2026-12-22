@@ -1047,8 +1047,7 @@ class NoteRepository @Inject constructor(
      *  content JSON, so the forked copy is recognisable in the list. */
     private fun withConflictTitle(json: String): String = try {
         val obj = org.json.JSONObject(json)
-        val t = obj.optString("title", "")
-        obj.put("title", if (t.isBlank()) "Conflict copy" else "$t (conflict copy)")
+        obj.put("title", conflictCopyTitle(appContext, obj.optString("title", "")))
         obj.toString()
     } catch (_: Exception) { json }
 
@@ -1106,6 +1105,18 @@ class NoteRepository @Inject constructor(
             val live = liveVersion() ?: return first
             return put(live)
         }
+
+        /**
+         * The title of the note that keeps this phone's edit after
+         * a version conflict: "<title> (conflict copy)", or
+         * "Conflict copy" for a note with no title. It is written
+         * into the note and synced, so it is in the language the
+         * app shows at that moment, in the words Note web and Note
+         * for iPhone use for that language. No code reads it back.
+         */
+        fun conflictCopyTitle(context: android.content.Context, title: String): String =
+            if (title.isBlank()) context.getString(com.pingolin.note.R.string.conflict_copy_untitled)
+            else context.getString(com.pingolin.note.R.string.conflict_copy_title, title)
     }
 }
 

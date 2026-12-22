@@ -18,7 +18,12 @@
 
 package com.pingolin.note.util
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -29,7 +34,12 @@ import org.junit.Test
  * don't; "full" is the unredacted default. Blank/absent titles fall
  * back to neutral copy at every level.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
 class NotificationDetailTest {
+
+    /** The English words (the default locale): the text a resource holds is the one asserted. */
+    private val context: Context = ApplicationProvider.getApplicationContext()
 
     // ---- reminder body ----
 
@@ -37,7 +47,7 @@ class NotificationDetailTest {
     fun `reminder full shows note title`() {
         assertEquals(
             "Groceries",
-            NotificationDetail.reminderBody(SessionManager.NOTIF_DETAIL_FULL, "Groceries"),
+            NotificationDetail.reminderBody(context, SessionManager.NOTIF_DETAIL_FULL, "Groceries"),
         )
     }
 
@@ -47,7 +57,7 @@ class NotificationDetailTest {
         // render the same; the distinction matters for pinned previews.
         assertEquals(
             "Groceries",
-            NotificationDetail.reminderBody(SessionManager.NOTIF_DETAIL_TITLES, "Groceries"),
+            NotificationDetail.reminderBody(context, SessionManager.NOTIF_DETAIL_TITLES, "Groceries"),
         )
     }
 
@@ -55,7 +65,7 @@ class NotificationDetailTest {
     fun `reminder generic drops the title`() {
         assertEquals(
             "Tap to view your note",
-            NotificationDetail.reminderBody(SessionManager.NOTIF_DETAIL_GENERIC, "Groceries"),
+            NotificationDetail.reminderBody(context, SessionManager.NOTIF_DETAIL_GENERIC, "Groceries"),
         )
     }
 
@@ -63,11 +73,11 @@ class NotificationDetailTest {
     fun `reminder blank title falls back to neutral copy`() {
         assertEquals(
             "Tap to view your note",
-            NotificationDetail.reminderBody(SessionManager.NOTIF_DETAIL_FULL, "  "),
+            NotificationDetail.reminderBody(context, SessionManager.NOTIF_DETAIL_FULL, "  "),
         )
         assertEquals(
             "Tap to view your note",
-            NotificationDetail.reminderBody(SessionManager.NOTIF_DETAIL_FULL, null),
+            NotificationDetail.reminderBody(context, SessionManager.NOTIF_DETAIL_FULL, null),
         )
     }
 
@@ -77,11 +87,11 @@ class NotificationDetailTest {
     fun `pinned title survives full and titles levels`() {
         assertEquals(
             "Groceries",
-            NotificationDetail.pinnedTitle(SessionManager.NOTIF_DETAIL_FULL, "Groceries"),
+            NotificationDetail.pinnedTitle(context, SessionManager.NOTIF_DETAIL_FULL, "Groceries"),
         )
         assertEquals(
             "Groceries",
-            NotificationDetail.pinnedTitle(SessionManager.NOTIF_DETAIL_TITLES, "Groceries"),
+            NotificationDetail.pinnedTitle(context, SessionManager.NOTIF_DETAIL_TITLES, "Groceries"),
         )
     }
 
@@ -89,7 +99,7 @@ class NotificationDetailTest {
     fun `pinned title generic is fixed copy`() {
         assertEquals(
             "Pinned note",
-            NotificationDetail.pinnedTitle(SessionManager.NOTIF_DETAIL_GENERIC, "Groceries"),
+            NotificationDetail.pinnedTitle(context, SessionManager.NOTIF_DETAIL_GENERIC, "Groceries"),
         )
     }
 
@@ -97,7 +107,7 @@ class NotificationDetailTest {
     fun `pinned untitled note falls back to Note`() {
         assertEquals(
             "Note",
-            NotificationDetail.pinnedTitle(SessionManager.NOTIF_DETAIL_FULL, null),
+            NotificationDetail.pinnedTitle(context, SessionManager.NOTIF_DETAIL_FULL, null),
         )
     }
 
@@ -119,11 +129,11 @@ class NotificationDetailTest {
     fun `widget title survives full and titles levels`() {
         assertEquals(
             "Groceries",
-            NotificationDetail.widgetTitle(SessionManager.NOTIF_DETAIL_FULL, "Groceries"),
+            NotificationDetail.widgetTitle(context, SessionManager.NOTIF_DETAIL_FULL, "Groceries"),
         )
         assertEquals(
             "Groceries",
-            NotificationDetail.widgetTitle(SessionManager.NOTIF_DETAIL_TITLES, "Groceries"),
+            NotificationDetail.widgetTitle(context, SessionManager.NOTIF_DETAIL_TITLES, "Groceries"),
         )
     }
 
@@ -132,7 +142,7 @@ class NotificationDetailTest {
         // App Lock forces generic; the row must not leak the note title.
         assertEquals(
             "Locked note",
-            NotificationDetail.widgetTitle(SessionManager.NOTIF_DETAIL_GENERIC, "Groceries"),
+            NotificationDetail.widgetTitle(context, SessionManager.NOTIF_DETAIL_GENERIC, "Groceries"),
         )
     }
 
@@ -140,11 +150,11 @@ class NotificationDetailTest {
     fun `widget untitled note falls back to Untitled`() {
         assertEquals(
             "Untitled",
-            NotificationDetail.widgetTitle(SessionManager.NOTIF_DETAIL_FULL, null),
+            NotificationDetail.widgetTitle(context, SessionManager.NOTIF_DETAIL_FULL, null),
         )
         assertEquals(
             "Untitled",
-            NotificationDetail.widgetTitle(SessionManager.NOTIF_DETAIL_FULL, "  "),
+            NotificationDetail.widgetTitle(context, SessionManager.NOTIF_DETAIL_FULL, "  "),
         )
     }
 
@@ -167,7 +177,7 @@ class NotificationDetailTest {
         // preference, not a security boundary; never bury a reminder).
         assertEquals(
             "Groceries",
-            NotificationDetail.reminderBody("definitely-not-a-level", "Groceries"),
+            NotificationDetail.reminderBody(context, "definitely-not-a-level", "Groceries"),
         )
         assertEquals(
             "milk, eggs",

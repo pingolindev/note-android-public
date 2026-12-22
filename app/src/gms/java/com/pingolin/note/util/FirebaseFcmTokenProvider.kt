@@ -19,6 +19,7 @@
 package com.pingolin.note.util
 
 import android.content.Context
+import android.util.Log
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.messaging.FirebaseMessaging
@@ -46,12 +47,35 @@ class FirebaseFcmTokenProvider @Inject constructor(
         false
     }
 
-    override suspend fun token(): String = FirebaseMessaging.getInstance().token.await()
+    /**
+     * The manifest keeps FCM from making a token at first launch (`firebase_messaging_auto_init_enabled` false), so
+     * the first token is made here, when the app registers for push. Auto-init goes on with it, so Firebase keeps
+     * that token fresh from then on.
+     */
+    override suspend fun token(): String {
+        val messaging = FirebaseMessaging.getInstance()
+        messaging.isAutoInitEnabled = true
+        return messaging.token.await()
+    }
 
     /** Propagates failures rather than swallowing them: both callers in
      *  [PushNotificationManager] already handle a throw, and one of them logs
-     *  it. Silently succeeding here would hide a token that was never dropped. */
+     *  it. Silently succeeding here would hide a token that was never dropped.
+     *
+     *  Auto-init goes off first: with it on, Firebase makes a new token at the next start. */
     override suspend fun deleteToken() {
-        FirebaseMessaging.getInstance().deleteToken().await()
+        val messaging = FirebaseMessaging.getInstance()
+        messaging.isAutoInitEnabled = false
+        messaging.deleteToken().await()
+    }
+
+    /** Called at every start of a registered install, so a failure is only logged. */
+    override fun keepFresh() {
+        runCatching { FirebaseMessaging.getInstance().isAutoInitEnabled = true }
+            .onFailure { Log.w(TAG, "FCM auto-init not turned on", it) }
+    }
+
+    private companion object {
+        private const val TAG = "FirebaseFcmTokenProvider"
     }
 }

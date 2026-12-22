@@ -104,12 +104,14 @@ object PinnedNoteService {
         val session = EntryPointAccessors.fromApplication(
             context.applicationContext, Deps::class.java,
         ).sessionManager()
+        // A store age check holds the app: nothing of it in the shade.
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(context, session.getUserId())) return
         val detailLevel = if (session.isAppLockEnabled()) {
             SessionManager.NOTIF_DETAIL_GENERIC
         } else {
             session.getNotificationDetailLevel()
         }
-        val title = NotificationDetail.pinnedTitle(detailLevel, note.title)
+        val title = NotificationDetail.pinnedTitle(context, detailLevel, note.title)
         val preview = NotificationDetail.pinnedPreview(
             detailLevel,
             note.decryptedContent?.let { extractBody(it) }?.let { com.pingolin.note.widget.WidgetText.plain(it, limit = 100) }?.take(100),
@@ -129,13 +131,27 @@ object PinnedNoteService {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .addAction(R.drawable.ic_unpin, "Unpin", unpinPendingIntent)
+            .addAction(R.drawable.ic_unpin, context.getString(R.string.notif_unpin), unpinPendingIntent)
             .setSilent(true)
             .setGroup(GROUP_PINNED)
             .build()
 
         val notificationId = PINNED_NOTE_ID_OFFSET + note.id.hashCode().and(0x7FFFFFFF) % 9000
         nm.notify(notificationId, notification)
+    }
+
+    /**
+     * A store age check began holding the app: the pinned notes in the shade
+     * leave it (the notes stay pinned). True when any was showing, so the
+     * hold's end puts them back ([refreshAllPinned]) only then.
+     */
+    fun hideAllPinned(context: Context): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        val shown = runCatching {
+            nm.activeNotifications.filter { it.notification.channelId == CHANNEL_PINNED_NOTES }
+        }.getOrDefault(emptyList())
+        shown.forEach { nm.cancel(it.tag, it.id) }
+        return shown.isNotEmpty()
     }
 
     fun unpinNote(context: Context, noteId: String) {

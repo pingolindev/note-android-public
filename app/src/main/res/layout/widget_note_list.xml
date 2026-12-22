@@ -35,7 +35,7 @@
             android:layout_height="32dp"
             android:src="@drawable/ic_refresh"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Refresh"
+            android:contentDescription="@string/widget_refresh"
             android:tint="#FFA6ADC8" />
 
         <ImageButton
@@ -44,7 +44,7 @@
             android:layout_height="32dp"
             android:src="@drawable/ic_add"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="New note"
+            android:contentDescription="@string/widget_new_note"
             android:tint="#FF89B4FA" />
     </LinearLayout>
 
@@ -62,7 +62,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center"
-        android:text="No notes yet"
+        android:text="@string/widget_no_notes"
         android:textColor="#FF6C7086"
         android:textSize="14sp" />
 

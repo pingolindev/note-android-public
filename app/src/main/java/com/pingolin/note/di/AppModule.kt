@@ -255,6 +255,7 @@ object AppModule {
         connectionPool: ConnectionPool,
         @ApiHosts apiHosts: Set<String>,
         trust: com.pingolin.note.util.CompromisedKeyTrustManager,
+        @ApplicationContext context: Context,
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .refusingCompromisedKeys(trust)
@@ -293,19 +294,31 @@ object AppModule {
                 if (isAnon) {
                     request.removeHeader("X-Pingolin-Anon")
                     request.header("User-Agent", "Note/${BuildConfig.VERSION_NAME} okhttp")
-                } else if (original.url.host in apiHosts && original.header("Authorization") == null) {
-                    // Only attach the session bearer to our
-                    // own API hosts, see [provideApiHosts]
-                    // for what is deliberately NOT in that
-                    // set. Never override an
-                    // explicitly-supplied Authorization
-                    // header: the worker-run push-unregister
-                    // replay (PushUnregisterWorker) carries
-                    // the departed account's own bearer, which
-                    // must not be clobbered/duplicated with
-                    // the current session's token.
-                    sessionManager.getAccessToken()?.let { token ->
-                        request.addHeader("Authorization", "Bearer $token")
+                } else if (original.url.host in apiHosts) {
+                    if (original.header("Authorization") == null) {
+                        // Only attach the session bearer to our
+                        // own API hosts: see [provideApiHosts]
+                        // for what is deliberately NOT in that
+                        // set. Never override an
+                        // explicitly-supplied Authorization
+                        // header: the worker-run push-unregister
+                        // replay (PushUnregisterWorker) carries
+                        // the departed account's own bearer, which
+                        // must not be clobbered/duplicated with
+                        // the current session's token.
+                        sessionManager.getAccessToken()?.let { token ->
+                            request.addHeader("Authorization", "Bearer $token")
+                        }
+                    }
+                    // Pingolin-Language: the language the app's screens show,
+                    // so auth and Note write their emails in it (ScreenLanguage).
+                    // Our own API hosts only, never an anonymous report, never
+                    // over a language a caller set. Accept-Language is not ours.
+                    if (original.header(com.pingolin.note.util.ScreenLanguage.HEADER) == null) {
+                        request.header(
+                            com.pingolin.note.util.ScreenLanguage.HEADER,
+                            com.pingolin.note.util.ScreenLanguage.tag(context),
+                        )
                     }
                 }
                 chain.proceed(request.build())

@@ -96,6 +96,11 @@ class SingleNoteConfigActivity : AppCompatActivity() {
             toolbar.subtitle = getString(R.string.auth_subtitle)
             return
         }
+        // A store age check holds the app: the app's name only, and nothing to pick.
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(this, session.getUserId())) {
+            toolbar.title = getString(R.string.app_name)
+            return
+        }
 
         // App Lock gate: this activity is launched straight from the launcher's
         // APPWIDGET_CONFIGURE flow, bypassing MainActivity's biometric gate.
@@ -117,7 +122,9 @@ class SingleNoteConfigActivity : AppCompatActivity() {
             // the full SQLCipher KDF just to show the note picker. Asked
             // again at the read: the App Lock prompt may have run a while,
             // and the session with it.
-            val notes = notesToPick(SessionManager(this@SingleNoteConfigActivity), itemDao) ?: return@launch
+            val session = SessionManager(this@SingleNoteConfigActivity)
+            val held = com.pingolin.note.storeage.StoreAgeHolds.held(this@SingleNoteConfigActivity, session.getUserId())
+            val notes = notesToPick(session, itemDao, held) ?: return@launch
 
             withContext(Dispatchers.Main) {
                 recyclerView.adapter = NotePickerAdapter(notes) { note ->
@@ -161,8 +168,8 @@ class SingleNoteConfigActivity : AppCompatActivity() {
         }
         val prompt = BiometricPrompt(this, executor, callback)
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Pingolin Note")
-            .setSubtitle("Authenticate to pick a note for the widget")
+            .setTitle(getString(R.string.app_lock_unlock_title))
+            .setSubtitle(getString(R.string.widget_picker_unlock_subtitle))
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL,
@@ -185,11 +192,12 @@ class SingleNoteConfigActivity : AppCompatActivity() {
     }
 
     companion object {
-        /** The notes the picker offers, or null while signed out, and then none is read. */
+        /** The notes the picker offers, or null while signed out or [held] by a store age check, and then none is read. */
         internal fun notesToPick(
             session: SessionManager,
             itemDao: com.pingolin.note.data.local.dao.ItemDao,
-        ): List<ItemEntity>? = if (session.isLoggedIn()) itemDao.getRecentNotesSync(50) else null
+            held: Boolean = false,
+        ): List<ItemEntity>? = if (session.isLoggedIn() && !held) itemDao.getRecentNotesSync(50) else null
     }
 
     private class NotePickerAdapter(
@@ -211,7 +219,7 @@ class SingleNoteConfigActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val note = notes[position]
-            holder.title.text = note.title?.takeIf { it.isNotBlank() } ?: "Untitled"
+            holder.title.text = note.title?.takeIf { it.isNotBlank() } ?: holder.title.context.getString(R.string.widget_untitled)
 
             // Defense-in-depth: show the title only; don't render decrypted
             // body text in the widget picker.

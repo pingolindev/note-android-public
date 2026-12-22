@@ -333,6 +333,10 @@ class SharesInboxRepository @Inject constructor(
     internal val wipeUnderWay: Boolean
         get() = synchronized(contentKeys) { wipesUnderWay > 0 }
 
+    /** How many wipes are under way. For tests: a second wipe begun on another thread. */
+    internal val wipesUnderWayCount: Int
+        get() = synchronized(contentKeys) { wipesUnderWay }
+
     /** A wipe [wipeIsStarting] announced has ended, whatever became of its steps: refreshes may start again once none is left. */
     fun wipeIsOver() {
         synchronized(contentKeys) { if (wipesUnderWay > 0) wipesUnderWay-- }

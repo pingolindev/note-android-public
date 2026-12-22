@@ -20,6 +20,7 @@ package com.pingolin.note.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -282,6 +283,16 @@ class SessionManager internal constructor(
             .remove(KEY_NOTIF_EMAIL_ENABLED)
             .remove(KEY_NOTIF_REMINDERS_EMAIL)
             .remove(KEY_NOTIF_SHARES_EMAIL)
+            // A minor's Vermont state is the account's too.
+            .remove(KEY_MINOR_ACCOUNT)
+            .remove(KEY_VERMONT_ANSWER)
+            .remove(KEY_VERMONT_CHECKED_AT)
+            .remove(KEY_VERMONT_REPORTED)
+            .remove(KEY_MINOR_KINDS_ON)
+            .remove(KEY_MINOR_PERMISSION_ASKED)
+            .remove(KEY_MINOR_HELD_REMINDERS)
+            .remove(KEY_MINOR_PINNED_HELD)
+            .remove(KEY_PINNED_HIDDEN_FOR_STORE_AGE)
             .apply()
         com.pingolin.note.collab.VaultV2.forget()
         com.pingolin.note.collab.VaultV2Writes.forget()
@@ -422,6 +433,74 @@ class SessionManager internal constructor(
 
     fun setShareNotificationsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_NOTIF_SHARES_PUSH, enabled).apply()
+    }
+
+    // ---- A minor's notifications on a device in Vermont (minorpush/) ----
+    // The account's: cleared at sign-out (clear) and on an account switch
+    // (clearAccountScopedData). Never a place: one yes or no, and when it was asked.
+
+    /** `/auth/me` said this account is a minor, at the last read. */
+    fun isMinorAccount(): Boolean = prefs.getBoolean(KEY_MINOR_ACCOUNT, false)
+
+    fun setMinorAccount(minor: Boolean) {
+        prefs.edit { putBoolean(KEY_MINOR_ACCOUNT, minor) }
+    }
+
+    /** The region Worker's last answer (null: never known), and when it was asked. */
+    fun getVermontAnswer(): Boolean? = prefs.getString(KEY_VERMONT_ANSWER, null)?.toBooleanStrictOrNull()
+
+    fun getVermontCheckedAt(): Long = prefs.getLong(KEY_VERMONT_CHECKED_AT, 0L)
+
+    fun setVermontAnswer(answer: Boolean?, checkedAt: Long) {
+        prefs.edit {
+            if (answer == null) remove(KEY_VERMONT_ANSWER) else putString(KEY_VERMONT_ANSWER, answer.toString())
+            putLong(KEY_VERMONT_CHECKED_AT, checkedAt)
+        }
+    }
+
+    /** What the last push registration that went through said about Vermont (null: nothing). */
+    fun getVermontReported(): Boolean? = prefs.getString(KEY_VERMONT_REPORTED, null)?.toBooleanStrictOrNull()
+
+    fun setVermontReported(reported: Boolean?) {
+        prefs.edit {
+            if (reported == null) remove(KEY_VERMONT_REPORTED) else putString(KEY_VERMONT_REPORTED, reported.toString())
+        }
+    }
+
+    /** The kinds the minor turned on (`minor_pushes_on`), mirrored from the server. */
+    fun getMinorKindsOn(): Set<String> = readSet(KEY_MINOR_KINDS_ON)
+
+    fun setMinorKindsOn(kinds: Set<String>) = putSet(KEY_MINOR_KINDS_ON, kinds)
+
+    /** Kinds this app asked the system's notification permission for, once each. */
+    fun getMinorPermissionAsked(): Set<String> = readSet(KEY_MINOR_PERMISSION_ASKED)
+
+    fun setMinorPermissionAsked(kinds: Set<String>) = putSet(KEY_MINOR_PERMISSION_ASKED, kinds)
+
+    /** Reminders that came due from 00:00 until 06:01, held for 06:01 or the next open (note ids). */
+    fun getMinorHeldReminders(): Set<String> = readSet(KEY_MINOR_HELD_REMINDERS)
+
+    fun setMinorHeldReminders(noteIds: Set<String>) = putSet(KEY_MINOR_HELD_REMINDERS, noteIds)
+
+    /** The pinned notes' restore after a reboot waits for 06:01 or the next open. */
+    fun isMinorPinnedHeld(): Boolean = prefs.getBoolean(KEY_MINOR_PINNED_HELD, false)
+
+    /** A store age check's hold took the pinned notes out of the shade; its end puts them back. */
+    fun isPinnedHiddenForStoreAge(): Boolean = prefs.getBoolean(KEY_PINNED_HIDDEN_FOR_STORE_AGE, false)
+
+    fun setPinnedHiddenForStoreAge(hidden: Boolean) {
+        prefs.edit { putBoolean(KEY_PINNED_HIDDEN_FOR_STORE_AGE, hidden) }
+    }
+
+    fun setMinorPinnedHeld(held: Boolean) {
+        prefs.edit { putBoolean(KEY_MINOR_PINNED_HELD, held) }
+    }
+
+    private fun readSet(key: String): Set<String> =
+        prefs.getString(key, null)?.split(',')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+
+    private fun putSet(key: String, values: Set<String>) {
+        prefs.edit { putString(key, values.sorted().joinToString(",")) }
     }
 
     /** Global "Email notifications" default. Mirrored from the server
@@ -579,24 +658,6 @@ class SessionManager internal constructor(
         prefs.edit().remove(KEY_LAST_BACKGROUND_TIME).apply()
     }
 
-    // ---- Editor Mode ----
-
-    fun getEditorMode(): String {
-        // Default is Preview, matching the web client. "regular" is an older
-        // name for the mode now labelled "hybrid": rewrite it in place so a
-        // stored preference keeps its behavior instead of falling through to
-        // the default.
-        val raw = prefs.getString(KEY_EDITOR_MODE, EDITOR_MODE_PREVIEW) ?: EDITOR_MODE_PREVIEW
-        return if (raw == "regular") {
-            prefs.edit().putString(KEY_EDITOR_MODE, EDITOR_MODE_HYBRID).apply()
-            EDITOR_MODE_HYBRID
-        } else raw
-    }
-
-    fun setEditorMode(mode: String) {
-        prefs.edit().putString(KEY_EDITOR_MODE, mode).apply()
-    }
-
 
     // ---- FCM push token ----
 
@@ -693,6 +754,15 @@ class SessionManager internal constructor(
         }
 
         private const val KEY_ACCESS_TOKEN = "access_token"
+        private const val KEY_MINOR_ACCOUNT = "minor_account"
+        private const val KEY_VERMONT_ANSWER = "vermont_answer"
+        private const val KEY_VERMONT_CHECKED_AT = "vermont_checked_at"
+        private const val KEY_VERMONT_REPORTED = "vermont_reported"
+        private const val KEY_MINOR_KINDS_ON = "minor_pushes_on"
+        private const val KEY_MINOR_PERMISSION_ASKED = "minor_permission_asked"
+        private const val KEY_MINOR_HELD_REMINDERS = "minor_held_reminders"
+        private const val KEY_MINOR_PINNED_HELD = "minor_pinned_held"
+        private const val KEY_PINNED_HIDDEN_FOR_STORE_AGE = "pinned_hidden_for_store_age"
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_EMAIL = "email"
@@ -721,7 +791,6 @@ class SessionManager internal constructor(
         private const val KEY_FORCE_AUTH_NEXT_LAUNCH = "force_auth_next_launch"
         private const val KEY_LAST_BACKGROUND_TIME = "last_background_time"
         private const val KEY_AUTO_LOCK_TIMEOUT = "auto_lock_timeout"
-        private const val KEY_EDITOR_MODE = "editor_mode"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_PUSH_TOKEN = "push_token"
         private const val KEY_PUSH_TOKEN_SYNCED = "push_token_synced"

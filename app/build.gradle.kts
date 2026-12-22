@@ -87,6 +87,8 @@ android {
         // switched off.
         baseline = file("lint-baseline.xml")
     }
+    // Note speaks eight languages: English and values-de/-es/-fr/-ja/-ko/-pt/-b+zh+Hans. Which of them a
+    // build packages is set per environment below (androidComponents, LANGUAGES_PROD and LANGUAGES_DEV).
     namespace = "com.pingolin.note"
     compileSdk = 36
     // Without an explicit ndkVersion AGP cannot resolve llvm-strip, and
@@ -167,6 +169,12 @@ android {
             // Track web: the account deletion's erasure chain goes through it (ShellNavigation).
             buildConfigField("String", "TRACK_WEB_BASE_URL", "\"https://track.pingolindev.com/\"")
             buildConfigField("String", "ENVIRONMENT", "\"DEV\"")
+            // Store age checks: a dev build takes a test answer from Diagnostics
+            // (storeage/StoreAgeTestScenario), because Google Play answers only
+            // apps it installed. False in prod, so R8 drops the whole path there.
+            buildConfigField("boolean", "STORE_AGE_TEST", "true")
+            // A minor's device in Vermont (minorpush/): one yes or no.
+            buildConfigField("String", "REGION_URL", "\"https://region.pingolindev.com/v1/vermont\"")
         }
         create("prod") {
             dimension = "environment"
@@ -176,6 +184,8 @@ android {
             // Track web: the account deletion's erasure chain goes through it (ShellNavigation).
             buildConfigField("String", "TRACK_WEB_BASE_URL", "\"https://track.pingolin.com/\"")
             buildConfigField("String", "ENVIRONMENT", "\"PROD\"")
+            buildConfigField("boolean", "STORE_AGE_TEST", "false")
+            buildConfigField("String", "REGION_URL", "\"https://region.pingolin.com/v1/vermont\"")
             // There is no certificate-pinning flag: see the note in
             // di/AppModule.kt (Cloudflare Universal SSL rotates the issuing CA).
         }
@@ -274,6 +284,21 @@ android {
                 "**/*.kotlin_builtins",
             )
         }
+    }
+}
+
+// Languages. A PROD build packages English and the languages
+// whose texts have been checked both here and in Note web,
+// as the page in the WebView follows the language the app's
+// resources are in (window.__pingolinDevice.language). A
+// language joins here and in LocaleCoverageTest's approved
+// list in a commit of its own. DEV builds package all eight.
+val LANGUAGES_PROD = listOf("en", "fr", "de", "es", "ja", "ko", "pt", "b+zh+Hans")
+val LANGUAGES_DEV = listOf("en", "fr", "de", "es", "ja", "ko", "pt", "b+zh+Hans")
+androidComponents {
+    onVariants { variant ->
+        val prod = variant.productFlavors.contains("environment" to "prod")
+        variant.androidResources.localeFilters.set(if (prod) LANGUAGES_PROD else LANGUAGES_DEV)
     }
 }
 
@@ -860,6 +885,15 @@ baselineProfile {
     automaticGenerationDuringBuild = false
 }
 
+// Unit tests run on the build host's JVM, where conscrypt-android (Android's build of the
+// library) cannot load. They get conscrypt-openjdk-uber instead, which has the same classes
+// under the same names: with both on a classpath, which one a class came from would be chance.
+configurations.configureEach {
+    if (name.endsWith("UnitTestRuntimeClasspath") || name.endsWith("UnitTestCompileClasspath")) {
+        exclude(group = "org.conscrypt", module = "conscrypt-android")
+    }
+}
+
 dependencies {
     // Baseline profile: the generator module, and the runtime that installs the
     // shipped profile on devices where Play did not do it for us.
@@ -937,6 +971,12 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:3.0.0")
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("com.squareup.okhttp3:logging-interceptor:5.4.0")
+    // TLS with the post-quantum hybrid key exchange (util/PostQuantumTls.kt). The
+    // platform's TLS offers no such group on any Android version, so the app's own
+    // connections take their handshakes from this library and name X25519MLKEM768
+    // first; certificate trust stays the platform's. A provider of its own, never
+    // installed as the process default. Keep it current: it carries BoringSSL.
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
 
     // WorkManager for background sync
     implementation("androidx.work:work-runtime-ktx:2.11.1")
@@ -975,6 +1015,10 @@ dependencies {
     // firebase-messaging above. On libre, AttestationManager falls through to
     // Android Keystore hardware attestation, then Turnstile.
     "gmsImplementation"("com.google.android.play:integrity:1.4.0")
+    // Play Age Signals (store age checks, Texas SB 2420 and California AB 1043):
+    // the age range Google Play shares where a state's law makes it share one.
+    // gms-only like the rest; the libre build never asks a store (storeage/).
+    "gmsImplementation"("com.google.android.play:age-signals:0.0.6")
     "gmsImplementation"("com.google.android.gms:play-services-base:18.5.0")
     // Document scan in a note (DocumentScan): Google's scanner, its own screens,
     // run by Google Play services. gms-only: the libre build offers no Scan.
@@ -1012,6 +1056,11 @@ dependencies {
     // without a code rewrite.
     testImplementation("com.squareup.okhttp3:mockwebserver:5.4.0")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    // The same TLS library as the app's conscrypt-android, in its desktop build, so
+    // PostQuantumTlsTest runs real handshakes on the build host. Robolectric brings an older
+    // one; the unit tests' classpaths leave conscrypt-android out (below), since both define
+    // the same classes.
+    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
     // JNA declared explicitly so it resolves with its natives intact, see the
     // `jnaNative` configuration above for why the transitive artifact won't do.
     jnaNative("net.java.dev.jna:jna:5.18.1")

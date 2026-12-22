@@ -331,6 +331,11 @@ class LocalDataWiper @Inject constructor(
         runCatching { WidgetPreferences.clearAll(context) }
             .onFailure { Log.w(TAG, "widget map clear failed", it) }
 
+        // (h1) The answer to Google's scanner question (ScanConsent) is kept per phone, but it is one person's
+        //      consent: forgotten here, so the next account on this phone is asked before its first scan.
+        runCatching { com.pingolin.note.ui.web.ScanConsent.forget(context) }
+            .onFailure { Log.w(TAG, "scanner consent clear failed", it) }
+
         // (h) Home-screen widgets cache decrypted note content and normally
         //     only refresh on a non-empty sync, force a re-read so they render
         //     the now-empty DB instead of the previous account's notes.

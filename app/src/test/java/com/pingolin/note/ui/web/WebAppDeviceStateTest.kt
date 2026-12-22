@@ -177,6 +177,50 @@ class WebAppDeviceStateTest {
         assertTrue(js.contains("pingolin-device-changed"))
     }
 
+    /**
+     * The page inside the app prefers the shell's own Vermont
+     * answer to the server's (note/ui lib/vermont.ts shellVermont
+     * reads `vermont` as a boolean, or falls back when absent).
+     */
+    @Test
+    fun `a minor's snapshot carries the device's Vermont answer, anyone else's carries none`() {
+        assertTrue(WebAppDeviceState.snapshot(base.copy(vermont = true)).getBoolean("vermont"))
+        assertFalse(WebAppDeviceState.snapshot(base.copy(vermont = false)).getBoolean("vermont"))
+        assertFalse(WebAppDeviceState.snapshot(base).has("vermont"))
+        val js = WebAppDeviceState.buildScript(base.copy(vermont = true), "https://note.pingolindev.com", onLoad = false)
+        assertTrue(js.contains("\"vermont\":true"))
+    }
+
+    /** The page shows the language the app's own screens are in (note/ui lib/i18n/language.ts reads it). */
+    @Test
+    fun `the snapshot says which language the app's screens are in`() {
+        assertEquals("en", WebAppDeviceState.snapshot(base).getString("language"))
+        assertEquals("zh-Hans", WebAppDeviceState.snapshot(base.copy(language = "zh-Hans")).getString("language"))
+        val js = WebAppDeviceState.buildScript(base.copy(language = "fr"), "https://note.pingolindev.com", onLoad = true)
+        assertTrue(js.contains("\"language\":\"fr\""))
+    }
+
+    /** The page names the helpline of the phone's country on its report screen; without one it goes by navigator.languages. */
+    @Test
+    fun `the snapshot says the phone's region, and nothing when there is none`() {
+        assertFalse(WebAppDeviceState.snapshot(base).has("region"))
+        assertEquals("CA", WebAppDeviceState.snapshot(base.copy(region = "CA")).getString("region"))
+        val js = WebAppDeviceState.buildScript(base.copy(region = "GB"), "https://note.pingolindev.com", onLoad = true)
+        assertTrue(js.contains("\"region\":\"GB\""))
+        val source = java.io.File("src/main/java/com/pingolin/note/ui/web/WebAppDeviceState.kt").readText()
+        assertTrue(source.contains("region = com.pingolin.note.util.DeviceRegion.of(context),"))
+    }
+
+    /** The page shows the helpline as tel: and sms: links only when the shell routes them (ShellNavigation.phone). */
+    @Test
+    fun `the snapshot says the shell routes phone and text links`() {
+        assertTrue(WebAppDeviceState.snapshot(base).getBoolean("phoneLinks"))
+        val js = WebAppDeviceState.buildScript(base, "https://note.pingolindev.com", onLoad = false)
+        assertTrue(js.contains("\"phoneLinks\":true"))
+        // The page writes its text links as sms:N?&body=K, which the shell reads.
+        assertEquals(ShellNavigation.Phone.Text("686868", "PARLER"), ShellNavigation.phone("sms:686868?&body=PARLER", isMainFrame = true, hasGesture = true))
+    }
+
     @Test
     fun `no scanner, no scanner row`() {
         assertFalse(rows(base).containsKey("scanner"))

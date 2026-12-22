@@ -215,39 +215,6 @@ class SettingsViewModelTest {
     }
 
     // =============================================================================
-    // editor mode persistence TESTS
-    // =============================================================================
-
-    @Test
-    fun `setEditorMode_writesToSession`() = runTest {
-        every { sessionManager.setEditorMode(any()) } just Runs
-
-        val vm = SettingsViewModel(
-            sessionManager, syncRepository, authApi, noteApi, noteRepository, quotaManager, application, localDataWiper,
-            logoutOrchestrator,
-            pushNotificationManager, userMetadata,
-            noteCrypto, retainedContentKeyStore, accountTrustTidy,
-        )
-        vm.setEditorMode(SessionManager.EDITOR_MODE_MARKDOWN)
-
-        verify { sessionManager.setEditorMode(SessionManager.EDITOR_MODE_MARKDOWN) }
-    }
-
-    @Test
-    fun `getEditorMode_readsFromSession`() = runTest {
-        every { sessionManager.getEditorMode() } returns SessionManager.EDITOR_MODE_PREVIEW
-
-        val vm = SettingsViewModel(
-            sessionManager, syncRepository, authApi, noteApi, noteRepository, quotaManager, application, localDataWiper,
-            logoutOrchestrator,
-            pushNotificationManager, userMetadata,
-            noteCrypto, retainedContentKeyStore, accountTrustTidy,
-        )
-
-        assertEquals(SessionManager.EDITOR_MODE_PREVIEW, vm.getEditorMode())
-    }
-
-    // =============================================================================
     // export TESTS
     // =============================================================================
 

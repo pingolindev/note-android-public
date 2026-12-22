@@ -93,6 +93,18 @@ class ScanConsentTest {
     }
 
     @Test
+    fun `forgetting an answer is as if never asked`() {
+        val activity = activity()
+        ScanConsent.set(activity, true)
+        ScanConsent.forget(activity)
+        assertFalse(ScanConsent.allowed(activity))
+        ScanConsent.set(activity, false)
+        ScanConsent.forget(activity)
+        assertFalse(ScanConsent.allowed(activity))
+        assertFalse(activity.getSharedPreferences("scan_consent", android.content.Context.MODE_PRIVATE).contains("google_scanner_allowed"))
+    }
+
+    @Test
     fun `no answer records nothing`() {
         val activity = activity()
         val (dialog, result) = asked(activity)

@@ -36,7 +36,7 @@
             android:src="@drawable/ic_pin"
             android:tint="#FFA6ADC8"
             android:visibility="gone"
-            android:contentDescription="Pinned" />
+            android:contentDescription="@string/widget_pinned" />
     </RelativeLayout>
 
     <TextView

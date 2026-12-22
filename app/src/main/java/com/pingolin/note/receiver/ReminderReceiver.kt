@@ -71,6 +71,9 @@ class ReminderReceiver : BroadcastReceiver() {
         // time. No session → skip.
         if (!sessionManager.isLoggedIn()) return
 
+        // A store age check holds the app: nothing of it shows outside the hold's screen.
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(context, sessionManager.getUserId())) return
+
         // Device-local "Reminders" notification category (Settings →
         // Notification categories). Off → don't surface reminder
         // notifications on this device. The server does not gate by
@@ -89,6 +92,21 @@ class ReminderReceiver : BroadcastReceiver() {
                 // (or deliberately suppressed) reminder that stayed unfired
                 // would re-fire, in the past, on every one of them.
                 runCatching { deps.reminderScheduler().markFired(noteId) }
+                // A minor whose device is in Vermont: with reminders off
+                // it isn't shown; due from 00:00 until 06:01 it shows at
+                // 06:01 or at the next app open, whichever is first.
+                // Opened, the app is in use and night no longer holds it.
+                val opened = intent.getBooleanExtra(EXTRA_OPENED, false)
+                when (com.pingolin.note.minorpush.MinorPushes.verdict(
+                    sessionManager, com.pingolin.note.minorpush.VermontRule.Kind.REMINDERS, holdable = true,
+                )) {
+                    com.pingolin.note.minorpush.VermontRule.Verdict.SHOW -> Unit
+                    com.pingolin.note.minorpush.VermontRule.Verdict.DROP -> return@launch
+                    com.pingolin.note.minorpush.VermontRule.Verdict.HOLD -> if (!opened) {
+                        com.pingolin.note.minorpush.MinorPushes.holdReminder(appContext, sessionManager, noteId)
+                        return@launch
+                    }
+                }
                 // Absent row = wiped (logged out) or a different account (item
                 // ids are unique per note, so account B never holds account A's
                 // note) → don't post at all. Present = title resolved for the
@@ -106,7 +124,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 } else {
                     sessionManager.getNotificationDetailLevel()
                 }
-                val body = NotificationDetail.reminderBody(detailLevel, note.title)
+                val body = NotificationDetail.reminderBody(appContext, detailLevel, note.title)
                 postReminderNotification(appContext, noteId, body)
             } finally {
                 pending.finish()
@@ -179,5 +197,14 @@ class ReminderReceiver : BroadcastReceiver() {
     companion object {
         const val CHANNEL_ID = "note_reminders"
         const val EXTRA_NOTE_ID = "note_id"
+
+        /** A held reminder shown because the app was opened. */
+        private const val EXTRA_OPENED = "opened"
+
+        /** A reminder held at night, shown now: at 06:01, or because the app [opened]. Explicit, not exported. */
+        fun releasedIntent(context: Context, noteId: String, opened: Boolean): Intent =
+            Intent(context, ReminderReceiver::class.java)
+                .putExtra(EXTRA_NOTE_ID, noteId)
+                .putExtra(EXTRA_OPENED, opened)
     }
 }

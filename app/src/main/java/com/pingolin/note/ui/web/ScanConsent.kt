@@ -33,8 +33,9 @@ import com.pingolin.note.R
  * - "Allow" is remembered and the scanner opens, now and from then on.
  * - "Not now" opens nothing. It is remembered as not allowed, and the next scan asks again.
  * - Settings changes it either way: the page's "Google's scanner" row (WebAppDeviceState) asks the same question.
+ * - Signing out forgets it (LocalDataWiper): the answer is one person's, so the next account on the phone is asked.
  *
- * The build without Google Play services has no scanner and never asks. A Child Account under 13 is not offered the
+ * The build without Google Play services has no scanner and never asks. A Child Account under 16 is not offered the
  * scanner or its row at all: the page decides that from /auth/me (ui lib/family `googleScannerBarred`).
  */
 object ScanConsent {
@@ -48,6 +49,11 @@ object ScanConsent {
     /** Record the answer. */
     fun set(context: Context, allowed: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ALLOWED, allowed).apply()
+    }
+
+    /** Forget the answer, as if never asked: the next scan asks again. */
+    fun forget(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_ALLOWED).apply()
     }
 
     /**

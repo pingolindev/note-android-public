@@ -25,14 +25,16 @@ border:1px solid var(--rule);border-radius:6px;padding:10px;overflow-x:auto}
 <h2>Embedded components</h2>
 <div class="c"><b>SQLite</b>  — <a href="https://sqlite.org/copyright.html">blessing</a><div class="m">inside net.zetetic:sqlcipher-android (libsqlcipher.so)</div></div>
 <div class="c"><b>OpenSSL</b> 3.0.16 — <a href="https://www.openssl.org/source/license.html">Apache-2.0</a><div class="m">inside net.zetetic:sqlcipher-android (libsqlcipher.so)</div></div>
+<div class="c"><b>BoringSSL</b>  — <a href="https://boringssl.googlesource.com/boringssl/+/refs/heads/main/LICENSE">Apache-2.0</a><div class="m">inside org.conscrypt:conscrypt-android (libconscrypt_jni.so)</div></div>
 <h2>Not open source</h2>
 <div class="c"><b>com.google.android.gms</b> — <a href="https://developer.android.com/studio/terms">Android Software Development Kit License</a><div class="m">Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence.</div></div>
+<div class="c"><b>com.google.android.play:age-signals</b> — <a href="https://developer.android.com/google/play/age-signals/overview">Play Age Signals API Terms of Service</a><div class="m">Proprietary Google component that reads the age range Google Play shares where a state law requires it (gms builds only).</div></div>
 <div class="c"><b>com.google.android.play:core-common</b> — <a href="https://developer.android.com/guide/playcore/license">Play Core Software Development Kit Terms of Service</a><div class="m">Proprietary Google component.</div></div>
 <div class="c"><b>com.google.android.play:integrity</b> — <a href="https://developer.android.com/google/play/integrity/overview#tos">Play Integrity API Terms of Service</a><div class="m">Proprietary Google component used for device attestation.</div></div>
 <div class="c"><b>com.google.firebase:firebase-iid-interop</b> — <a href="https://developer.android.com/studio/terms">Android Software Development Kit License</a><div class="m">Proprietary Firebase interop shim.</div></div>
 <div class="c"><b>com.google.firebase:firebase-measurement-connector</b> — <a href="https://developer.android.com/studio/terms">Android Software Development Kit License</a><div class="m">Proprietary Firebase interop shim.</div></div>
 <div class="c"><b>com.google.mlkit</b> — <a href="https://developers.google.com/ml-kit/terms">ML Kit Terms of Service</a><div class="m">Google ML Kit client library, under the document scanner (gms builds only). Proprietary; under Google's ML Kit terms, not an OSS licence.</div></div>
-<h2>JVM and Android dependencies (155)</h2>
+<h2>JVM and Android dependencies (157)</h2>
 <div class="c"><a href="https://developer.android.com/jetpack/androidx/releases/activity#1.11.0">androidx.activity:activity-ktx</a> 1.11.0<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
 <div class="c"><a href="https://developer.android.com/jetpack/androidx/releases/activity#1.11.0">androidx.activity:activity</a> 1.11.0<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
 <div class="c"><a href="https://developer.android.com/jetpack/androidx/releases/annotation#1.5.0">androidx.annotation:annotation-experimental</a> 1.5.0<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
@@ -138,6 +140,7 @@ border:1px solid var(--rule);border-radius:6px;padding:10px;overflow-x:auto}
 <div class="c">com.google.android.gms:play-services-stats 17.0.2<div class="m">Android Software Development Kit License · Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence.</div></div>
 <div class="c">com.google.android.gms:play-services-tasks 18.4.0<div class="m">Android Software Development Kit License · Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence.</div></div>
 <div class="c"><a href="https://github.com/material-components/material-components-android">com.google.android.material:material</a> 1.13.0<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
+<div class="c">com.google.android.play:age-signals 0.0.6<div class="m">Android Software Development Kit License · Proprietary Google component that reads the age range Google Play shares where a state law requires it (gms builds only).</div></div>
 <div class="c">com.google.android.play:core-common 2.0.4<div class="m">Play Core Software Development Kit Terms of Service · Proprietary Google component.</div></div>
 <div class="c">com.google.android.play:integrity 1.4.0<div class="m">Play Integrity API Terms of Service · Proprietary Google component used for device attestation.</div></div>
 <div class="c"><a href="http://findbugs.sourceforge.net/">com.google.code.findbugs:jsr305</a> 3.0.2<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
@@ -175,6 +178,7 @@ border:1px solid var(--rule);border-radius:6px;padding:10px;overflow-x:auto}
 <div class="c"><a href="http://code.google.com/p/atinject/">javax.inject:javax.inject</a> 1<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
 <div class="c"><a href="https://github.com/java-native-access/jna">net.java.dev.jna:jna</a> 5.18.1<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0 (elected)</a></div></div>
 <div class="c"><a href="https://www.zetetic.net/sqlcipher">net.zetetic:sqlcipher-android</a> 4.9.0<div class="m"><a href="https://spdx.org/licenses/BSD-3-Clause.html">BSD-3-Clause</a> · The published POM carries a &lt;licenses&gt; entry with a URL but an EMPTY &lt;name&gt;, so automated tooling reports no licence for it. SQLCipher Community Edition is BSD-3-Clause, copyright ZETETIC LLC. It embeds SQLite, which its authors released into the public domain.</div></div>
+<div class="c"><a href="https://conscrypt.org/">org.conscrypt:conscrypt-android</a> 2.10.0<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
 <div class="c"><a href="https://kotlinlang.org/">org.jetbrains.kotlin:kotlin-bom</a> 1.8.22<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
 <div class="c"><a href="https://kotlinlang.org/">org.jetbrains.kotlin:kotlin-parcelize-runtime</a> 2.3.10<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>
 <div class="c"><a href="https://kotlinlang.org/">org.jetbrains.kotlin:kotlin-stdlib</a> 2.3.21<div class="m"><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a></div></div>

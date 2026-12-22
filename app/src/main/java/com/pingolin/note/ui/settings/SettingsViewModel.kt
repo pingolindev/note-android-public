@@ -27,7 +27,6 @@ import com.pingolin.note.data.remote.api.AuthApi
 import com.pingolin.note.data.remote.api.NoteApi
 import com.pingolin.note.data.remote.dto.ApiErrors
 import com.pingolin.note.data.remote.dto.DeleteAccountRequest
-import com.pingolin.note.data.remote.dto.SrpStep2Request
 import com.pingolin.note.data.remote.dto.UpdateProfileRequest
 import com.pingolin.note.domain.repository.LocalDataWiper
 import com.pingolin.note.domain.repository.LogoutOrchestrator
@@ -35,7 +34,6 @@ import com.pingolin.note.domain.repository.NoteRepository
 import com.pingolin.note.domain.repository.QuotaManager
 import com.pingolin.note.domain.repository.SyncRepository
 import com.pingolin.note.importer.BackupFormat
-import com.pingolin.note.ui.auth.AuthViewModel
 import com.pingolin.note.util.PushNotificationManager
 import com.pingolin.note.util.SessionManager
 import com.pingolin.note.util.SrpClient
@@ -148,20 +146,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     // ---- Editor Mode ----
-
-    fun getEditorMode(): String = sessionManager.getEditorMode()
-
-    fun setEditorMode(mode: String) {
-        sessionManager.setEditorMode(mode)
-    }
-
-    /** How many notes are pinned away from the current default. A pin that
-     *  happens to equal the default changes nothing the user can see, so
-     *  offering to reset it would be offering to fix nothing. */
-    fun pinnedNoteCount(): Int {
-        val global = sessionManager.getEditorMode()
-        return userMetadata.pins().count { it.value != global }
-    }
+    //
+    // The default editor mode is the web UI's, like the editor itself: its
+    // Settings, the account's default in the metadata item, and the box that
+    // keeps one per device (Note web lib/defaultEditorMode). This app keeps none.
 
     /** Forget every per-note mode pin. A pin is only visible with its note
      *  open, so this is the one way back for a user who pinned a few and
@@ -296,72 +284,12 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Zero-knowledge SRP step-up against `/auth/reauth/srp/step1|step2`.
-     *
-     * Mirrors the login handshake, but the server identifies the account from
-     * the session instead of an email, so step 1 is bodyless. A wrong password
-     * fails proof verification server-side and comes back 401, which surfaces
-     * here as "Invalid password".
+     * The password check before the deletion: the same one as before moving the
+     * account to a younger age group (util/Reauth). A wrong password surfaces as
+     * "Invalid password".
      */
-    private suspend fun reauthenticate(password: CharArray): String {
-        try {
-            // Each refusal in this app's words (a plain Exception says what it
-            // says; the server's text is never shown).
-            val email = sessionManager.getEmail()
-                ?: throw Exception(AuthViewModel.REAUTH_SERVER_PROOF_REJECTED)
-
-            val step1Response = authApi.reauthStep1()
-            val step1 = step1Response.body()?.data
-            if (!step1Response.isSuccessful || step1 == null) {
-                throw Exception(ApiErrors.plainLine(step1Response, AuthViewModel.REAUTH_SERVER_PROOF_REJECTED))
-            }
-
-            // bcrypt preprocessing + the SRP modpow are CPU-bound; keep them off
-            // the main thread exactly as the login handshake does. SrpClientSession
-            // takes a String, same constraint AuthViewModel's login path lives
-            // with, so the copy is made as late as possible and the caller's
-            // CharArray is still cleared in the `finally` below.
-            val (session, proof) = withContext(Dispatchers.Default) {
-                val session = SrpClient.createSession()
-                session.step1(email, String(password), step1.bcryptSalt)
-                session to session.step2(step1.salt, step1.serverPublic)
-            }
-
-            val step2Response = authApi.reauthStep2(
-                SrpStep2Request(
-                    sessionId = step1.sessionId,
-                    clientPublic = proof.clientPublic,
-                    clientProof = proof.clientProof,
-                    loginKey = proof.loginKey,
-                )
-            )
-            val step2 = step2Response.body()?.data
-            if (!step2Response.isSuccessful || step2 == null) {
-                val refusal = ApiErrors.codeOf(step2Response)
-                // A wrong password fails the proof server-side; its other 401, an
-                // expired handshake, is not one.
-                if (step2Response.code() == 401 && refusal == "invalid_credentials") throw Exception(WRONG_PASSWORD)
-                throw Exception(ApiErrors.plainLine(step2Response.code(), refusal, AuthViewModel.REAUTH_SERVER_PROOF_REJECTED))
-            }
-            // The reauth token is used only if the server proved it
-            // holds this account's verifier, never "Invalid
-            // password" here. No M2 only after the server took the login key
-            // this app sent, as at sign-in.
-            val proven = if (step2.serverProof.isNullOrEmpty()) {
-                proof.loginKey != null
-            } else {
-                com.pingolin.note.ui.auth.AuthViewModel.serverProofMatches(
-                    proof.clientPublic, proof.clientProof, session.sessionKeyBase64(), step2.serverProof,
-                )
-            }
-            if (!proven) {
-                throw Exception(AuthViewModel.REAUTH_SERVER_PROOF_REJECTED)
-            }
-            return step2.reauthToken
-        } finally {
-            SrpClient.clearCharArray(password)
-        }
-    }
+    private suspend fun reauthenticate(password: CharArray): String =
+        com.pingolin.note.util.Reauth.token(authApi, sessionManager, password)
 
     /**
      * The post-deletion local teardown.
@@ -641,7 +569,7 @@ class SettingsViewModel @Inject constructor(
         internal const val COULD_NOT_DELETE = "Couldn't delete your account just now."
 
         /** The password typed to confirm the deletion was refused. */
-        internal const val WRONG_PASSWORD = "Invalid password"
+        internal const val WRONG_PASSWORD = com.pingolin.note.util.Reauth.WRONG_PASSWORD
     }
 }
 
@@ -682,9 +610,7 @@ internal fun deletionNoticeText(
 
     if (appStore > 0) {
         parts += if (appStore == 1) {
-            "Your App Store subscription is still running. Apple will keep charging you " +
-                "until you cancel it yourself: open Settings, tap your name, then " +
-                "Subscriptions."
+            APP_STORE_ONE_TEXT
         } else {
             "Your $appStore App Store subscriptions are still running. Apple will keep " +
                 "charging you until you cancel them yourself: open Settings, tap your " +
@@ -696,12 +622,9 @@ internal fun deletionNoticeText(
         parts += if (appStore > 0) {
             // Say plainly that this is a different subscription, or it reads
             // as a restatement of the Apple one and gets ignored.
-            "Separately, we could not cancel a subscription that is not billed through " +
-                "the App Store, so you may still be charged for that one too. Write to " +
-                "help@support.pingolin.com and we will stop it."
+            CANCEL_FAILED_TOO_TEXT
         } else {
-            "We could not cancel your subscription, so you may still be charged. Write " +
-                "to help@support.pingolin.com and we will stop it."
+            CANCEL_FAILED_TEXT
         }
     }
 
@@ -711,11 +634,26 @@ internal fun deletionNoticeText(
     // if the server ever widens that flag, say something rather than
     // showing a bare "Your account is deleted, but".
     if (parts.isEmpty()) {
-        return "Your account is deleted. Your subscription may need attention. Write to " +
-            "help@support.pingolin.com and we will check it."
+        return SUBSCRIPTION_ATTENTION_TEXT
     }
-    return "Your account is deleted.\n\n" + parts.joinToString("\n\n")
+    return DELETED_TEXT + "\n\n" + parts.joinToString("\n\n")
 }
+
+// The notice's paragraphs, each one line the deletion screen shows in the reader's language
+// (util/PlainLines); the paragraph for two or more App Store subscriptions carries its number.
+internal const val DELETED_TEXT = "Your account is deleted."
+internal const val APP_STORE_ONE_TEXT = "Your App Store subscription is still running. Apple will keep charging you " +
+    "until you cancel it yourself: open Settings, tap your name, then Subscriptions."
+internal const val CANCEL_FAILED_TOO_TEXT = "Separately, we could not cancel a subscription that is not billed through " +
+    "the App Store, so you may still be charged for that one too. Write to help@support.pingolin.com and we will stop it."
+internal const val CANCEL_FAILED_TEXT = "We could not cancel your subscription, so you may still be charged. Write " +
+    "to help@support.pingolin.com and we will stop it."
+internal const val ERASURE_QUEUED_TEXT = "Your notes and locations couldn't be erased just now. It will be retried until it goes " +
+    "through. To check that it has, write to privacy@mail.pingolin.com."
+internal const val ERASURE_FAILED_TEXT = "We could not record the erasure of your notes and locations, so it may not have " +
+    "happened. Write to privacy@mail.pingolin.com and we will complete it."
+internal const val SUBSCRIPTION_ATTENTION_TEXT = "Your account is deleted. Your subscription may need attention. Write to " +
+    "help@support.pingolin.com and we will check it."
 
 /**
  * What to say about the erasure of the note and location data, or null when
@@ -725,11 +663,7 @@ internal fun deletionNoticeText(
  * somebody who asked to be erased is entitled to know it has not finished yet.
  */
 internal fun erasureNoticeText(dataErasure: String): String? = when (dataErasure) {
-    "queued" ->
-        "Your notes and locations couldn't be erased just now. It will be retried until it goes " +
-            "through. To check that it has, write to privacy@mail.pingolin.com."
-    "failed" ->
-        "We could not record the erasure of your notes and locations, so it may not have " +
-            "happened. Write to privacy@mail.pingolin.com and we will complete it."
+    "queued" -> ERASURE_QUEUED_TEXT
+    "failed" -> ERASURE_FAILED_TEXT
     else -> null
 }

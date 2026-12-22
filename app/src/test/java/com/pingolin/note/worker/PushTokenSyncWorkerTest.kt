@@ -135,6 +135,38 @@ class PushTokenSyncWorkerTest {
         assertEquals("https://ntfy.sh/abc123", body.captured.fcmToken)
     }
 
+    /**
+     * A minor's device in Vermont: every registration says
+     * the last answer, and what went through is kept so
+     * only a change is sent again. An adult's says nothing.
+     */
+    @Test
+    fun `a minor's registration says whether the device is in Vermont, an adult's says nothing`() = runTest {
+        val body = slot<RegisterFcmRequest>()
+        coEvery { noteApi.registerFcmDevice(capture(body)) } returns ok()
+        every { sessionManager.isMinorAccount() } returns true
+        every { sessionManager.getVermontAnswer() } returns true
+        every { sessionManager.getVermontReported() } returns null
+        assertTrue(worker.doWork() is ListenableWorker.Result.Success)
+        assertEquals(true, body.captured.vermont)
+        verify { sessionManager.setVermontReported(true) }
+
+        every { sessionManager.isMinorAccount() } returns false
+        every { sessionManager.getVermontAnswer() } returns null
+        every { sessionManager.getVermontReported() } returns false
+        assertTrue(worker.doWork() is ListenableWorker.Result.Success)
+        assertEquals(null, body.captured.vermont)
+    }
+
+    @Test
+    fun `a refused registration keeps nothing as said`() = runTest {
+        coEvery { noteApi.registerFcmDevice(any()) } returns err(403)
+        every { sessionManager.isMinorAccount() } returns true
+        every { sessionManager.getVermontAnswer() } returns true
+        worker.doWork()
+        verify(exactly = 0) { sessionManager.setVermontReported(any()) }
+    }
+
     @Test
     fun `server error retries rather than giving up`() = runTest {
         coEvery { noteApi.registerFcmDevice(any()) } returns err(503)

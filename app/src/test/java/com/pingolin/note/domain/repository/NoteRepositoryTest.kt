@@ -646,6 +646,11 @@ class NoteRepositoryTest {
         )
         coEvery { itemDao.getDirtyItems() } returns listOf(localEdit)
         every { sharesInbox.sharedKeyFor(any()) } returns null
+        // The copy's title comes from the app's resources (ConflictCopyTitleTest
+        // reads them in each language); the English here.
+        every {
+            appContext.getString(com.pingolin.note.R.string.conflict_copy_title, "Groceries")
+        } returns "Groceries (conflict copy)"
         // resolveConflictKeepBoth re-reads the live local row at fork time so a
         // concurrent edit isn't lost; no concurrent edit here → return the same row.
         coEvery { itemDao.getById("note-1") } returns localEdit
@@ -680,7 +685,8 @@ class NoteRepositoryTest {
         // a fresh id, dirty so the next create-push lands it.
         val copy = upserts.firstOrNull { it.id != "note-1" }
         assertNotNull("expected a forked conflict copy", copy)
-        assertTrue(copy!!.title!!.contains("(conflict copy)"))
+        assertEquals("Groceries (conflict copy)", copy!!.title)
+        assertEquals("Groceries (conflict copy)", org.json.JSONObject(copy.decryptedContent!!).getString("title"))
         assertTrue(copy.isDirty)
         assertEquals(1L, copy.version)
 

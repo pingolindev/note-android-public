@@ -53,6 +53,10 @@ class NoteListRemoteViewsFactory(
      * the list is one line: the app's name over "Sign in to continue". */
     private var signedIn = false
 
+    /** A store age check holds the app for this account: no note is read, and the list is
+     * one line, the app's name. A tap opens the app, which shows the check's screen. */
+    private var held = false
+
     /** Effective notification-detail redaction level for the rows, resolved
      *  in [onDataSetChanged]. Forced to generic while App Lock is on. */
     private var redactionLevel: String = SessionManager.NOTIF_DETAIL_FULL
@@ -62,7 +66,8 @@ class NoteListRemoteViewsFactory(
     override fun onDataSetChanged() {
         val session = session()
         signedIn = session.isLoggedIn()
-        notes = if (signedIn) itemDao.getRecentNotesSync(10) else emptyList()
+        held = signedIn && com.pingolin.note.storeage.StoreAgeHolds.held(context, session.getUserId())
+        notes = if (signedIn && !held) itemDao.getRecentNotesSync(10) else emptyList()
         // Redact the rows like the notifications do. The factory is not
         // Hilt-injected, so read the level straight from SessionManager. A
         // home-screen widget has no lock-screen VISIBILITY_PRIVATE boundary, so
@@ -78,18 +83,19 @@ class NoteListRemoteViewsFactory(
         notes = emptyList()
     }
 
-    override fun getCount(): Int = if (signedIn) notes.size else 1
+    override fun getCount(): Int = if (signedIn && !held) notes.size else 1
 
     override fun getViewAt(position: Int): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_note_list_item)
 
         if (!signedIn) return signInRow(views)
+        if (held) return heldRow(views)
         if (position >= notes.size) return views
 
         val note = notes[position]
 
         // Title (redacted per the notification-detail level + App Lock gate)
-        val title = NotificationDetail.widgetTitle(redactionLevel, note.title)
+        val title = NotificationDetail.widgetTitle(context, redactionLevel, note.title)
         views.setTextViewText(R.id.widget_item_title, title)
 
         // Body preview (extract from decryptedContent JSON), redacted the same way
@@ -130,11 +136,15 @@ class NoteListRemoteViewsFactory(
     override fun getLoadingView(): RemoteViews? = null
     override fun getViewTypeCount(): Int = 1
     override fun getItemId(position: Int): Long =
-        if (!signedIn) SIGN_IN_ROW_ID else notes.getOrNull(position)?.id?.hashCode()?.toLong() ?: position.toLong()
+        if (!signedIn || held) SIGN_IN_ROW_ID else notes.getOrNull(position)?.id?.hashCode()?.toLong() ?: position.toLong()
     override fun hasStableIds(): Boolean = true
 
     /** The one line while signed out: the app's name over "Sign in to continue". A tap opens the
      *  app, which asks to sign in. */
+    /** The one line while a store age check holds the app: the app's name only. */
+    private fun heldRow(views: RemoteViews): RemoteViews =
+        signInRow(views).apply { setTextViewText(R.id.widget_item_body, "") }
+
     private fun signInRow(views: RemoteViews): RemoteViews {
         views.setTextViewText(R.id.widget_item_title, context.getString(R.string.app_name))
         views.setTextViewText(R.id.widget_item_body, context.getString(R.string.auth_subtitle))

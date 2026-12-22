@@ -49,9 +49,19 @@ class SyncWorker @AssistedInject constructor(
     private val quotaManager: com.pingolin.note.domain.repository.QuotaManager,
     private val syncStatus: com.pingolin.note.util.SyncStatus,
     private val invitationFinisher: com.pingolin.note.domain.repository.InvitationFinisher,
+    /** A minor's device in Vermont: checked with the periodic sync too. */
+    private val vermontCheck: dagger.Lazy<com.pingolin.note.minorpush.VermontCheck>,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        // A store age check holds the app for this account (or a parent hasn't
+        // approved the latest change): no background sync while it does. Not a
+        // failure; the next sync after it's lifted catches up.
+        val account = runCatching { invitationFinisher.signedInAccount() }.getOrNull()
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(applicationContext, account)) return Result.success()
+        // A minor's account: is this device in Vermont (the Worker at most every 30 minutes).
+        // Bounded and never what fails the sync.
+        runCatching { kotlinx.coroutines.withTimeoutOrNull(15_000L) { vermontCheck.get().fromBackground() } }
         return try {
             // Housekeep before sync. Cheap and prevents the items table
             // from accumulating soft-deleted rows forever (the user
@@ -80,7 +90,11 @@ class SyncWorker @AssistedInject constructor(
             // around, so the in-app Premium sheet wouldn't reach the
             // user here.
             quotaManager.refresh()
-            showQuotaNotification(applicationContext, e.plainText(QuotaExceededException.NOTE_LIMIT_TEXT))
+            // Not for a minor whose device is in Vermont: no kind turns this
+            // one on; the app shows the limit when opened.
+            if (runCatching { vermontCheck.get().vermontMinor() }.getOrDefault(false).not()) {
+                showQuotaNotification(applicationContext, e.plainText(QuotaExceededException.NOTE_LIMIT_TEXT))
+            }
             Result.failure()
         } catch (e: CancellationException) {
             // Worker was stopped (constraints lost, app killed, etc.). Let it
@@ -136,7 +150,7 @@ class SyncWorker @AssistedInject constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "Quota Alerts",
+                context.getString(com.pingolin.note.R.string.notification_channel_quota),
                 NotificationManager.IMPORTANCE_HIGH,
             )
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -146,8 +160,8 @@ class SyncWorker @AssistedInject constructor(
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(com.pingolin.note.R.drawable.ic_notification)
             .setColor(androidx.core.content.ContextCompat.getColor(context, com.pingolin.note.R.color.primary))
-            .setContentTitle("Upgrade Required")
-            .setContentText(message)
+            .setContentTitle(context.getString(com.pingolin.note.R.string.notif_quota_title))
+            .setContentText(com.pingolin.note.util.PlainLines.local(context, message))
             .setAutoCancel(true)
             .build()
 

@@ -64,6 +64,8 @@ class PushRegistrar @Inject constructor(
                     && result.token != null
                 ) {
                     withContext(Dispatchers.IO) {
+                        // A minor's app says whether the device is in Vermont with every registration.
+                        val vermont = com.pingolin.note.minorpush.MinorPushes.registrationVermont(sessionManager)
                         val response = noteApi.registerFcmDevice(
                             RegisterFcmRequest(
                                 deviceId = sessionManager.getOrCreateDeviceId(),
@@ -75,10 +77,12 @@ class PushRegistrar @Inject constructor(
                                 }.getOrNull(),
                                 pushType = SessionManager.PUSH_TYPE_FCM,
                                 pushEndpoint = null,
+                                vermont = vermont,
                             )
                         )
                         if (response.isSuccessful) {
                             sessionManager.setPushTokenSynced(true)
+                            com.pingolin.note.minorpush.MinorPushes.registered(sessionManager, vermont)
                         }
                     }
                 }

@@ -17,6 +17,8 @@
  */
 package com.pingolin.note.ui.settings
 
+import com.pingolin.note.util.PlainLines
+import com.pingolin.note.R
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -93,17 +95,17 @@ class DeleteAccountFlow : Fragment() {
                 // Nothing deleted. Message on the builder: AlertDialog inflates
                 // its message TextView only when setMessage precedes create().
                 MaterialAlertDialogBuilder(requireContext())
-                    .setTitle("You still have credit")
-                    .setMessage(state.message)
-                    .setPositiveButton("Delete anyway") { _, _ ->
+                    .setTitle(R.string.delete_account_credit_title)
+                    .setMessage(PlainLines.local(requireContext(), state.message))
+                    .setPositiveButton(R.string.delete_account_anyway) { _, _ ->
                         showPasswordDialogForDeletion(forfeitCredit = true)
                     }
-                    .setNegativeButton("Keep my credit") { _, _ -> end() }
+                    .setNegativeButton(R.string.delete_account_keep_credit) { _, _ -> end() }
                     .setOnCancelListener { end() }
                     .show()
             }
             is AccountDeletionState.Failed -> {
-                Toast.makeText(requireContext(), state.message, Toast.LENGTH_LONG).show()
+                Toast.makeText(requireContext(), PlainLines.local(requireContext(), state.message), Toast.LENGTH_LONG).show()
                 end()
             }
         }
@@ -111,32 +113,16 @@ class DeleteAccountFlow : Fragment() {
 
     private fun showDeleteAccountConfirmation() {
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete Account")
-            .setMessage(
-                "Are you sure you want to permanently delete your account? This action cannot be undone." +
-                    "\n\nAll your notes, notebooks, attachments, shares and reminders will be permanently deleted." +
-                    // The same account owns Track circles, and those end with it for
-                    // everyone in them. Every delete screen says so, this one
-                    // included.
-                    "\n\nCircles you own in Pingolin Track are deleted for everyone in them, along with all the " +
-                    "location history they hold. To keep a circle going, transfer its ownership in Track first." +
-                    // The account is the auth-service account, not a per-app one, and
-                    // deleting it cascades into every app that hangs off it (note data
-                    // AND track data). Someone deleting from Note has no way to know
-                    // their location history goes with it unless this dialog says so,
-                    // before the button.
-                    "\n\nThis is your Pingolin account for every Pingolin app. Deleting it deletes " +
-                    "your data in both Pingolin Track and Pingolin Note." +
-                    // Stated before the button, because afterwards there is no account
-                    // left to read it in. We cancel what we can; an App Store
-                    // subscription only Apple can stop, at the customer's request.
-                    "\n\nDeleting your account cancels any subscription you pay for through us. An App Store " +
-                    "subscription is different: only you can cancel it, in your Apple account settings."
-            )
-            .setPositiveButton("Delete") { _, _ ->
+            .setTitle(R.string.delete_account_title)
+            // The account owns Track circles too, and those end with it for everyone in them; it is
+            // the Pingolin account for every app; we cancel what we can, but an App Store subscription
+            // only its owner can stop. All said before the button: afterwards there is no account
+            // left to read it in.
+            .setMessage(R.string.delete_account_message)
+            .setPositiveButton(R.string.delete) { _, _ ->
                 showPasswordDialogForDeletion()
             }
-            .setNegativeButton("Cancel") { _, _ -> end() }
+            .setNegativeButton(R.string.cancel) { _, _ -> end() }
             .setOnCancelListener { end() }
             .show()
     }
@@ -146,6 +132,8 @@ class DeleteAccountFlow : Fragment() {
             setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // Not the monospace a password type set in code brings: the hint fits in every language.
+            typeface = android.graphics.Typeface.DEFAULT
         }
 
         val textInputLayout = com.google.android.material.textfield.TextInputLayout(
@@ -153,7 +141,7 @@ class DeleteAccountFlow : Fragment() {
             null,
             com.google.android.material.R.attr.textInputOutlinedStyle
         ).apply {
-            hint = "Enter your password"
+            hint = getString(R.string.delete_account_password_hint)
             endIconMode = com.google.android.material.textfield.TextInputLayout.END_ICON_PASSWORD_TOGGLE
             addView(passwordEditText)
         }
@@ -165,12 +153,12 @@ class DeleteAccountFlow : Fragment() {
         }
 
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Confirm Deletion")
+            .setTitle(R.string.delete_account_confirm_title)
             // Set on the builder, not on the created dialog: a dialog that also
             // carries a custom view drops a message applied afterwards.
-            .setMessage("Enter your password to confirm.")
+            .setMessage(R.string.delete_account_confirm_message)
             .setView(container)
-            .setPositiveButton("Delete Account") { _, _ ->
+            .setPositiveButton(R.string.delete_account_title) { _, _ ->
                 val editable = passwordEditText.text
                 if (editable != null && editable.isNotEmpty()) {
                     val password = CharArray(editable.length)
@@ -181,11 +169,11 @@ class DeleteAccountFlow : Fragment() {
                 } else {
                     // The button closed the dialog; ask again rather than leave
                     // the person with nothing on screen and no way on.
-                    Toast.makeText(requireContext(), "Password is required", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(requireContext(), getString(R.string.delete_account_password_required), Toast.LENGTH_SHORT).show()
                     showPasswordDialogForDeletion(forfeitCredit)
                 }
             }
-            .setNegativeButton("Cancel") { _, _ -> end() }
+            .setNegativeButton(R.string.cancel) { _, _ -> end() }
             .setOnCancelListener { end() }
             .show()
     }
@@ -198,7 +186,7 @@ class DeleteAccountFlow : Fragment() {
         }
         if (progress != null) return
         progress = MaterialAlertDialogBuilder(requireContext())
-            .setMessage("Deleting account…")
+            .setMessage(R.string.delete_account_deleting)
             .setCancelable(false)
             .show()
     }
@@ -209,7 +197,7 @@ class DeleteAccountFlow : Fragment() {
      */
     private fun onAccountDeleted(billingNotice: String?) {
         if (billingNotice == null) {
-            Toast.makeText(requireContext(), "Account deleted", Toast.LENGTH_LONG).show()
+            Toast.makeText(requireContext(), getString(R.string.delete_account_deleted), Toast.LENGTH_LONG).show()
             navigateToAuth()
             return
         }
@@ -217,12 +205,12 @@ class DeleteAccountFlow : Fragment() {
         // navigateToAuth() would race it off the screen. The account is already
         // gone, so this is the last chance to say it.
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Account deleted")
+            .setTitle(R.string.delete_account_deleted)
             // On the builder, not the created dialog: set on the dialog it
             // renders empty.
-            .setMessage(billingNotice)
+            .setMessage(PlainLines.local(requireContext(), billingNotice))
             .setCancelable(false)
-            .setPositiveButton("OK") { _, _ -> navigateToAuth() }
+            .setPositiveButton(R.string.ok) { _, _ -> navigateToAuth() }
             .show()
     }
 

@@ -144,9 +144,15 @@ class SingleNoteWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_single_body, context.getString(R.string.auth_subtitle))
                 views.setInt(R.id.widget_single_root, "setBackgroundColor", 0xFF313244.toInt())
                 views.setViewVisibility(R.id.widget_single_pin, View.GONE)
+            } else if (com.pingolin.note.storeage.StoreAgeHolds.held(context, session.getUserId())) {
+                // A store age check holds the app: the app's name only, no note read.
+                views.setTextViewText(R.id.widget_single_title, context.getString(R.string.app_name))
+                views.setTextViewText(R.id.widget_single_body, "")
+                views.setInt(R.id.widget_single_root, "setBackgroundColor", 0xFF313244.toInt())
+                views.setViewVisibility(R.id.widget_single_pin, View.GONE)
             } else if (noteId == null) {
-                views.setTextViewText(R.id.widget_single_title, "Tap to configure")
-                views.setTextViewText(R.id.widget_single_body, "Select a note to display")
+                views.setTextViewText(R.id.widget_single_title, context.getString(R.string.widget_tap_to_configure))
+                views.setTextViewText(R.id.widget_single_body, context.getString(R.string.widget_select_note_to_display))
                 views.setInt(R.id.widget_single_root, "setBackgroundColor", 0xFF313244.toInt())
             } else {
                 val note = itemDao().getByIdSync(noteId)
@@ -163,7 +169,7 @@ class SingleNoteWidgetProvider : AppWidgetProvider() {
                         session.getNotificationDetailLevel()
                     }
 
-                    val title = NotificationDetail.widgetTitle(level, note.title)
+                    val title = NotificationDetail.widgetTitle(context, level, note.title)
                     views.setTextViewText(R.id.widget_single_title, title)
 
                     val body = NotificationDetail.widgetPreview(
@@ -187,8 +193,8 @@ class SingleNoteWidgetProvider : AppWidgetProvider() {
                         if (note.isPinned) View.VISIBLE else View.GONE,
                     )
                 } else {
-                    views.setTextViewText(R.id.widget_single_title, "Note deleted")
-                    views.setTextViewText(R.id.widget_single_body, "This note no longer exists")
+                    views.setTextViewText(R.id.widget_single_title, context.getString(R.string.widget_note_deleted))
+                    views.setTextViewText(R.id.widget_single_body, context.getString(R.string.widget_note_gone))
                     views.setInt(R.id.widget_single_root, "setBackgroundColor", 0xFF313244.toInt())
                 }
             }

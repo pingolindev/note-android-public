@@ -39,7 +39,8 @@ import com.pingolin.note.BuildConfig
  * So a navigation of the main frame to any other http(s) origin opens outside the app, in the
  * browser ([Where.OUTSIDE]); parked, with no screen to open anything on, it is only cancelled.
  * Subframes are not this rule's (Turnstile, a payment frame), nor are other schemes (the app's
- * own, about:, data:, blob:, mailto:).
+ * own, about:, data:, blob:). A tapped `tel:` or `sms:` link goes to the dialer or the messaging
+ * app ([phone]), and a tapped `mailto:` link to the mail app ([mail]).
  */
 internal object ShellNavigation {
 
@@ -71,6 +72,90 @@ internal object ShellNavigation {
         if (web != "http" && web != "https") return Where.UNTOUCHED
         val origin = origin(web, host, port) ?: return Where.OUTSIDE
         return if (origin in inApp) Where.IN_APP else Where.OUTSIDE
+    }
+
+    /** What a tapped `tel:` or `sms:` link hands to the phone's own apps ([phone]). */
+    sealed interface Phone {
+        /** The dialer with [number] filled in (ACTION_DIAL): the person still places the call. */
+        data class Dial(val number: String) : Phone
+
+        /** The messaging app, to [number] with [body] filled in (ACTION_SENDTO): the person still sends it. */
+        data class Text(val number: String, val body: String?) : Phone
+
+        /** A `tel:` or `sms:` navigation the shell drops: not a person's tap in the page, or not a plain number. */
+        data object Refuse : Phone
+    }
+
+    /**
+     * A `tel:` or `sms:` link ([url], as the WebView gives it), or null for any other scheme, which
+     * stays as it is. The report screen's helpline is one: `tel:` opens the dialer and `sms:` the
+     * messaging app, with the text from `?body=` or `?&body=` (the form both platforms read).
+     * Only from a person's tap ([hasGesture]) in the main frame: a script, a redirect or a
+     * subframe hands nothing out, and the WebView, which can't load either scheme, is never left
+     * to try. A number is digits with spaces, "+", "-", "(", ")" or "." only, so a code that the
+     * dialer would run (`*`, `#`) or a parameter (`;ext=`) is never filled in.
+     */
+    fun phone(url: String, isMainFrame: Boolean, hasGesture: Boolean): Phone? {
+        val scheme = url.substringBefore(':', "").lowercase()
+        if (scheme != "tel" && scheme != "sms") return null
+        if (!isMainFrame || !hasGesture) return Phone.Refuse
+        val rest = url.substringAfter(':')
+        val number = percentDecoded(rest.substringBefore('?'))?.trim() ?: return Phone.Refuse
+        if (number.isEmpty() || number.length > MAX_NUMBER || number.none { it in '0'..'9' } ||
+            !number.all { it in '0'..'9' || it in NUMBER_MARKS }
+        ) {
+            return Phone.Refuse
+        }
+        if (scheme == "tel") return Phone.Dial(number)
+        val body = rest.substringAfter('?', "").split('&')
+            .firstOrNull { it.startsWith("body=") }
+            ?.let { percentDecoded(it.removePrefix("body=")) }
+            ?.takeIf { it.isNotEmpty() }
+        return Phone.Text(number, body)
+    }
+
+    private const val MAX_NUMBER = 32
+    private const val NUMBER_MARKS = " +-()."
+
+    /** What a tapped `mailto:` link hands to the mail app ([mail]). */
+    sealed interface Mail {
+        /** The mail app, a message to [to] begun with [subject] and [body] (ACTION_SENDTO): the person still sends it. */
+        data class Compose(val to: String, val subject: String?, val body: String?) : Mail
+
+        /** A `mailto:` navigation the shell drops: not a person's tap in the page, or no address in it. */
+        data object Refuse : Mail
+    }
+
+    /**
+     * A `mailto:` link ([url], as the WebView gives it), or null for any other scheme, which
+     * stays as it is. A note's links open mail too (note-ui lib/noteLinks), as does
+     * Settings' report address, and the WebView can't load the scheme: left to it, the app's
+     * page gives way to an error page (net::ERR_UNKNOWN_URL_SCHEME). Only from a person's
+     * tap ([hasGesture]) in the main frame, as for [phone]. The message is begun with its
+     * addresses, subject and body and nothing else a mail app might read from a link (an
+     * attachment, a header): the link is a note's, written by whoever wrote the note.
+     */
+    fun mail(url: String, isMainFrame: Boolean, hasGesture: Boolean): Mail? {
+        if (url.substringBefore(':', "").lowercase() != "mailto") return null
+        if (!isMainFrame || !hasGesture) return Mail.Refuse
+        val rest = url.substringAfter(':')
+        val to = percentDecoded(rest.substringBefore('?'))?.trim() ?: return Mail.Refuse
+        if (to.isEmpty() || to.length > MAX_ADDRESSES || '@' !in to || to.any { it.isISOControl() }) return Mail.Refuse
+        val fields = rest.substringAfter('?', "").split('&')
+        fun field(name: String): String? = fields
+            .firstOrNull { it.substringBefore('=').equals(name, ignoreCase = true) }
+            ?.let { percentDecoded(it.substringAfter('=', "")) }
+            ?.takeIf { it.isNotEmpty() }
+        return Mail.Compose(to, field("subject"), field("body"))
+    }
+
+    private const val MAX_ADDRESSES = 1000
+
+    /** [s] with its %XX escapes undone (a "+" stays a "+"), or null when one is broken. */
+    private fun percentDecoded(s: String): String? = try {
+        java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
+    } catch (e: IllegalArgumentException) {
+        null
     }
 
     /**

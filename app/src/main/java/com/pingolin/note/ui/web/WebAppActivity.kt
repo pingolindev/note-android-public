@@ -25,6 +25,7 @@ import android.content.Intent
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -47,7 +48,9 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
 import androidx.appcompat.app.AppCompatActivity
@@ -82,9 +85,15 @@ import javax.inject.Inject
  * (`#ck=`) complete without the user logging in again.
  */
 @AndroidEntryPoint
-class WebAppActivity : AppCompatActivity() {
+class WebAppActivity : AppCompatActivity(), com.pingolin.note.storeage.StoreAgeCheck.Host {
 
     @Inject lateinit var sessionManager: SessionManager
+
+    /** Store age checks: its screen takes this one's place when it holds the app. */
+    @Inject lateinit var storeAgeCheck: com.pingolin.note.storeage.StoreAgeCheck
+
+    /** A minor's device in Vermont: no permission ask but for a kind turned on. */
+    @Inject lateinit var vermontCheck: com.pingolin.note.minorpush.VermontCheck
     @Inject lateinit var pushRegistrar: com.pingolin.note.util.PushRegistrar
     /**
      * Lazy on purpose: these five are the launch stall.
@@ -118,6 +127,7 @@ class WebAppActivity : AppCompatActivity() {
     /** The one refresher of the stored session: a cold open on a stale token refreshes through it
      *  before the page loads ([ColdOpenSession]). Lazy, like the rest: only that open needs it. */
     @Inject lateinit var tokenAuthenticator: dagger.Lazy<com.pingolin.note.util.TokenAuthenticator>
+    @Inject lateinit var okHttpClient: dagger.Lazy<okhttp3.OkHttpClient>
 
     /** The page load a cold open holds while its stale session is refreshed ([ColdOpenSession]). */
     private val heldLoad = HeldLoad()
@@ -137,6 +147,18 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     private lateinit var web: WebView
+
+    /** The screen's root: the page, and the retry screen over it when it shows ([PageSignIn]). */
+    private lateinit var shellRoot: FrameLayout
+
+    /** The app's check after the page went for the account site's sign-in is out ([PageSignIn]). */
+    private var checkingPageSignIn = false
+
+    /** When the page was loaded again after going there on a live session ([PageSignIn.Step.RELOAD]). */
+    private val pageSignInReloads = ArrayDeque<Long>()
+
+    /** The retry screen over the page, once it has shown. */
+    private var retryView: android.view.View? = null
 
     private val shellServer: WebAppShellServer by lazy { shellServerFor(this) }
 
@@ -308,6 +330,13 @@ class WebAppActivity : AppCompatActivity() {
             return
         }
 
+        // A store age check holds the app: its screen, never
+        // the notes. Before anything is seeded or loaded.
+        if (storeAgeCheck.holds()) {
+            leaveForStoreAge()
+            return
+        }
+
         // The session ended (refused on a refresh, revoked from another device, signed out): the
         // native sign-in, from whatever this screen shows. MainActivity watches the same flow, but
         // it is gone once this screen is the task's root, which left a blank screen behind. At
@@ -319,6 +348,31 @@ class WebAppActivity : AppCompatActivity() {
                 sessionManager.isLoggedInFlow.collect { loggedIn ->
                     if (!loggedIn) toNativeSignIn()
                 }
+            }
+        }
+
+        // A hold that comes while this screen is up (a check on a return to the foreground):
+        // its screen replaces this one, and the document goes with it, as the app lock's
+        // does in onStart: the notes are not kept open behind the screen.
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                storeAgeCheck.hold.collect { if (it != null) leaveForStoreAge() }
+            }
+        }
+
+        // A Vermont minor's page: it turned a kind on, so the
+        // kinds are read again and the system's permission
+        // asked; and the device's own answer reaches the open
+        // page when it changes (resume pushes it too).
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                launch {
+                    vermontCheck.kindTurnedOn.collect {
+                        withContext(kotlinx.coroutines.Dispatchers.Default) { notificationPrefsSync.get().refresh() }
+                        askForKindsTurnedOn()
+                    }
+                }
+                vermontCheck.shellAnswer.drop(1).collect { refreshDeviceStateInPlace() }
             }
         }
 
@@ -542,28 +596,7 @@ class WebAppActivity : AppCompatActivity() {
                     // sign-out would strand the shell on
                     // the in-WebView account portal with
                     // the native session still alive.
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@WebAppActivity)
-                        .setTitle("Logout")
-                        .setMessage(
-                            "Log out? Any unsynced changes will be uploaded first. " +
-                                "If you're offline, unsynced notes may be lost.",
-                        )
-                        .setPositiveButton("Logout") { _, _ ->
-                            // Claimed before the logout clears the session: the
-                            // login state's watcher then never starts a second
-                            // sign-in, however its emission is dispatched.
-                            val first = signInOnce.leave()
-                            logoutOrchestrator.get().logout()
-                            if (first) {
-                                startActivity(
-                                    Intent(this@WebAppActivity, com.pingolin.note.ui.auth.AuthActivity::class.java)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-                                )
-                            }
-                            finish()
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    confirmSignOut()
                     return true
                 }
                 if (req.url.scheme == UPGRADE_SCHEME) {
@@ -624,6 +657,32 @@ class WebAppActivity : AppCompatActivity() {
                     )
                     return true
                 }
+                // A tapped tel: or sms: link (the report screen's helpline)
+                // goes to the dialer or the messaging app, the number filled
+                // in; any other one is dropped, never left to the WebView,
+                // which can't load either (ShellNavigation.phone).
+                ShellNavigation.phone(req.url.toString(), req.isForMainFrame, req.hasGesture())?.let {
+                    handOut(it)
+                    return true
+                }
+                // A tapped mailto: link (a link in a note, Settings' report
+                // address) begins a message in the mail app; any other one is
+                // dropped, never left to the WebView, which can't load it and
+                // put an error page in the app's place (ShellNavigation.mail).
+                ShellNavigation.mail(req.url.toString(), req.isForMainFrame, req.hasGesture())?.let {
+                    handOutMail(it)
+                    return true
+                }
+                // The account site's sign-in page never shows in the app: the
+                // page went there taking the session to be over (its own
+                // logout(), or a session ended elsewhere that its re-check saw
+                // first), and the app's own check decides (PageSignIn).
+                if (req.isForMainFrame &&
+                    PageSignIn.isAccountSiteSignIn(req.url.scheme, req.url.host, req.url.port, req.url.path)
+                ) {
+                    pageWentForSignIn()
+                    return true
+                }
                 // Only the note origin, the account portal's and Track web's
                 // (the account deletion's erasure chain) are shown in the
                 // app. Any other http(s) page the main frame would go to
@@ -662,6 +721,13 @@ class WebAppActivity : AppCompatActivity() {
                 // the same (ShellRequests). Before take() below, which then
                 // reads the token this left stored.
                 ShellRequests.answer(req, shellServer, pageSession, parked = false)?.let { return it }
+                // The page writes its notification settings: a kind a Vermont minor
+                // turned on may need the system's permission (askForKindsTurnedOn).
+                if (req.method.equals("PUT", ignoreCase = true) &&
+                    req.url.path == "/api/v1/notifications/preferences"
+                ) {
+                    runOnUiThread { afterNotificationSettingsWritten() }
+                }
                 // The page's /auth/me, the one request the notes list cannot
                 // render without, may already be in hand: NoteApplication
                 // starts it alongside the launch, and this is where it lands.
@@ -837,9 +903,14 @@ class WebAppActivity : AppCompatActivity() {
                 return@onceNudgeChannel false
             }
             val appContext = applicationContext
+            // The singleton, not this screen: the listener outlives every Activity.
+            val vermont = vermontCheck
             WebViewCompat.addWebMessageListener(
                 web, "pingolinNudge", setOf(originOf(BuildConfig.NOTE_API_BASE_URL)),
-            ) { _, _, _, _, _ ->
+            ) { _, message, _, _, _ ->
+                // 'notifications': the page turned a kind on, and the screen showing
+                // it asks for the system's permission.
+                if (vermont.pageMessage(message.data)) return@addWebMessageListener
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastNudgeAt > NUDGE_MIN_INTERVAL_MS) {
                     lastNudgeAt = now
@@ -880,6 +951,7 @@ class WebAppActivity : AppCompatActivity() {
             )
         }
         setContentView(root)
+        shellRoot = root
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(
@@ -974,6 +1046,8 @@ class WebAppActivity : AppCompatActivity() {
         // moment the user comes back from Android's own display settings.
         applyTextZoom()
         seedSessionCookies()
+        // The page went for the account site's sign-in while parked: cancelled there, checked now.
+        if (RetainedWebView.takeWentForSignIn()) pageWentForSignIn()
         refreshKeyHandoffInPlace()
         refreshDeviceStateInPlace()
         // Mirror the server's notification row into the local gates the
@@ -988,6 +1062,7 @@ class WebAppActivity : AppCompatActivity() {
         // runs on every resume.
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             notificationPrefsSync.get().refresh()
+            withContext(kotlinx.coroutines.Dispatchers.Main) { askForKindsTurnedOn() }
         }
     }
 
@@ -1014,7 +1089,7 @@ class WebAppActivity : AppCompatActivity() {
     private fun refreshDeviceStateInPlace() {
         if (!::sessionManager.isInitialized) return
         val script = WebAppDeviceState.buildScript(
-            WebAppDeviceState.from(sessionManager, scannerState()),
+            WebAppDeviceState.from(this, sessionManager, scannerState()),
             originOf(BuildConfig.NOTE_API_BASE_URL),
             onLoad = false,
         )
@@ -1207,16 +1282,56 @@ class WebAppActivity : AppCompatActivity() {
 
     private fun maybeRequestNotificationPermission() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this, android.Manifest.permission.POST_NOTIFICATIONS,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (granted) {
+            if (notificationsGranted()) {
                 pushRegistrar.ensure()
-            } else {
-                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+            // Not for a minor whose device is in Vermont: there the system
+            // is asked only once a kind is turned on (askForKindsTurnedOn).
+            // A check under way is waited for briefly.
+            lifecycleScope.launch {
+                if (vermontCheck.mayAskPermission() && !isFinishing) {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    pushRegistrar.ensure()
+                }
             }
         } else {
             pushRegistrar.ensure()
+        }
+    }
+
+    // The permission's name is only read from API 33 on (the early return); its constant is a String.
+    @SuppressLint("InlinedApi")
+    private fun notificationsGranted(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * A minor whose device is in Vermont turned a kind on in the page (its
+     * Settings, or "Turn on" under a reminder): the system's notification
+     * permission is what they asked for now, so it is asked, once per
+     * kind. The page can't ask Android itself.
+     */
+    private fun askForKindsTurnedOn() {
+        if (isFinishing || isDestroyed) return
+        // No permission to ask for before Android 13: notifications are on by default there.
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+        if (vermontCheck.kindsAskingPermission(notificationsGranted()).isNotEmpty()) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /** The page wrote the notification settings: read the kinds again, then ask if one was turned on. */
+    private fun afterNotificationSettingsWritten() {
+        lifecycleScope.launch {
+            for (wait in longArrayOf(1_500L, 3_500L)) {
+                kotlinx.coroutines.delay(wait)
+                withContext(kotlinx.coroutines.Dispatchers.Default) { notificationPrefsSync.get().refresh() }
+                askForKindsTurnedOn()
+            }
         }
     }
 
@@ -1280,7 +1395,7 @@ class WebAppActivity : AppCompatActivity() {
                 // Device-settings snapshot for the panel's Device section.
                 // Read-only (see WebAppDeviceState); the page renders it and
                 // deep-links back here to change anything.
-                WebAppDeviceState.buildScript(WebAppDeviceState.from(sessionManager, scannerState()), origin, onLoad = true),
+                WebAppDeviceState.buildScript(WebAppDeviceState.from(this, sessionManager, scannerState()), origin, onLoad = true),
             setOf(origin),
         )
         return true
@@ -1454,6 +1569,210 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     /**
+     * A tapped `mailto:` link ([ShellNavigation.mail]) in the mail app, the message begun: the person
+     * sends it. Nothing to open it with, or a link that was dropped, is logged without the address.
+     */
+    private fun handOutMail(mail: ShellNavigation.Mail) {
+        val compose = when (mail) {
+            is ShellNavigation.Mail.Compose -> mail
+            ShellNavigation.Mail.Refuse -> {
+                Log.w(TAG, "a mail link that was no tap: dropped")
+                return
+            }
+        }
+        val fields = listOfNotNull(
+            compose.subject?.let { "subject=" + Uri.encode(it) },
+            compose.body?.let { "body=" + Uri.encode(it) },
+        ).joinToString("&")
+        val intent = Intent(
+            Intent.ACTION_SENDTO,
+            ("mailto:" + Uri.encode(compose.to, "@,+") + if (fields.isEmpty()) "" else "?$fields").toUri(),
+        ).apply {
+            compose.subject?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
+            compose.body?.let { putExtra(Intent.EXTRA_TEXT, it) }
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "a mail link, and no mail app to open it with")
+        }
+    }
+
+    /**
+     * A tapped `tel:` or `sms:` link ([ShellNavigation.phone]) in the dialer or the messaging app, the
+     * number (and the text) filled in: the person places the call or sends the text. Nothing to open
+     * it with, or a link that was dropped, is logged without the number.
+     */
+    private fun handOut(phone: ShellNavigation.Phone) {
+        val intent = when (phone) {
+            is ShellNavigation.Phone.Dial -> Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone.number, null))
+            is ShellNavigation.Phone.Text -> Intent(
+                Intent.ACTION_SENDTO,
+                ("smsto:" + Uri.encode(phone.number, "+") + phone.body?.let { "?body=" + Uri.encode(it) }.orEmpty()).toUri(),
+            ).apply { phone.body?.let { putExtra("sms_body", it) } }
+            ShellNavigation.Phone.Refuse -> {
+                Log.w(TAG, "a phone or text link that was no tap on a plain number: dropped")
+                return
+            }
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "a phone or text link, and nothing to open it with")
+        }
+    }
+
+    /** The store age check's screen in place of this one; the retained document goes. */
+    private fun leaveForStoreAge() {
+        if (isFinishing || isDestroyed) return
+        heldLoad.drop()
+        RetainedWebView.discard()
+        startActivity(com.pingolin.note.storeage.StoreAgeActivity.intent(this))
+        finish()
+    }
+
+    /**
+     * The page's "Sign out", and the retry screen's: the same warning native Settings shows, then
+     * the same orchestration (flush, push teardown, revoke, wipe, on an application-scoped
+     * coroutine). Without it the page's sign-out would strand the shell on the in-WebView account
+     * portal with the native session still alive.
+     */
+    private fun confirmSignOut() {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this@WebAppActivity)
+            .setTitle(R.string.sign_out_title)
+            .setMessage(R.string.sign_out_message)
+            .setPositiveButton(R.string.sign_out_confirm) { _, _ ->
+                // Claimed before the logout clears the session: the
+                // login state's watcher then never starts a second
+                // sign-in, however its emission is dispatched.
+                val first = signInOnce.leave()
+                logoutOrchestrator.get().logout()
+                if (first) {
+                    startActivity(
+                        Intent(this@WebAppActivity, com.pingolin.note.ui.auth.AuthActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                    )
+                }
+                finish()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * The page went for the account site's sign-in ([PageSignIn]): it takes the session to be
+     * over. The app's own check decides: refused, the session is over and the app's sign-in
+     * shows; alive, the page gets the session again and loads afresh (twice a minute at most);
+     * no answer within 20 seconds, the retry screen.
+     */
+    private fun pageWentForSignIn() {
+        // Signed out already: the login state's watcher brings the sign-in.
+        if (!sessionManager.isLoggedIn() || checkingPageSignIn) return
+        checkingPageSignIn = true
+        Log.w(TAG, "the page went for the account site's sign-in: checking the session")
+        lifecycleScope.launch {
+            val outcome = kotlinx.coroutines.withTimeoutOrNull(PageSignIn.CHECK_LIMIT_MS) {
+                kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) { checkSessionForPage() }
+            } ?: com.pingolin.note.util.TokenAuthenticator.RefreshOutcome.UNREACHABLE
+            checkingPageSignIn = false
+            val now = SystemClock.elapsedRealtime()
+            while (pageSignInReloads.isNotEmpty() && now - pageSignInReloads.first() >= PageSignIn.RELOAD_WINDOW_MS) {
+                pageSignInReloads.removeFirst()
+            }
+            val step = PageSignIn.step(
+                outcome,
+                // A refusal ends the session in the refresher; one that ended nothing (another
+                // sign-in landed meanwhile) is no answer.
+                ended = { !sessionManager.isLoggedIn() },
+                reloadsLately = pageSignInReloads.size,
+            )
+            Log.w(TAG, "session check after the page went for the sign-in: $outcome -> $step")
+            when (step) {
+                // On screen now, or at the next start (the login state's watcher, at STARTED).
+                PageSignIn.Step.SIGNED_OUT ->
+                    if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) toNativeSignIn()
+                PageSignIn.Step.RELOAD -> {
+                    pageSignInReloads.addLast(now)
+                    reloadHome()
+                }
+                PageSignIn.Step.RETRY -> showRetry()
+            }
+        }
+    }
+
+    /** The app's check of its session ([PageSignIn.sessionCheck]). Blocking: off the main thread. */
+    private fun checkSessionForPage(): com.pingolin.note.util.TokenAuthenticator.RefreshOutcome {
+        val token = sessionManager.getAccessToken()
+            ?: return com.pingolin.note.util.TokenAuthenticator.RefreshOutcome.UNREACHABLE
+        return PageSignIn.sessionCheck(
+            fresh = PageSignIn.isFresh(token, System.currentTimeMillis() / 1000),
+            probe = { probeSession(token) },
+            refresh = { tokenAuthenticator.get().refreshSession(token, PAGE_SIGN_IN_REFRESH_WAIT_MS) },
+        )
+    }
+
+    /**
+     * `GET /auth/me` with the stored [token], without the refresh the app's client runs on a 401:
+     * the caller puts that 401 through the refresher itself and reads its answer. Nothing of the
+     * body is read.
+     */
+    private fun probeSession(token: String): PageSignIn.Probe {
+        val client = okHttpClient.get().newBuilder()
+            .authenticator(okhttp3.Authenticator.NONE)
+            .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val request = okhttp3.Request.Builder()
+            .url(BuildConfig.AUTH_BASE_URL.trimEnd('/') + "/api/v1/auth/me")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val json = response.header("Content-Type")?.contains("json", ignoreCase = true) == true
+                when {
+                    response.isSuccessful -> PageSignIn.Probe.ALIVE
+                    response.code == 401 && json -> PageSignIn.Probe.UNAUTHORIZED
+                    else -> PageSignIn.Probe.NO_ANSWER
+                }
+            }
+        } catch (e: java.io.IOException) {
+            PageSignIn.Probe.NO_ANSWER
+        }
+    }
+
+    /** The page, loaded afresh on the stored session. */
+    private fun reloadHome() {
+        hideRetry()
+        seedSessionCookies()
+        RetainedWebView.markUnloaded()
+        navigateTo(startUrl(null))
+    }
+
+    /** The retry screen over the page: Retry loads the page again; Sign out signs out here. */
+    private fun showRetry() {
+        if (isFinishing || isDestroyed) return
+        val view = retryView ?: layoutInflater.inflate(R.layout.view_shell_retry, shellRoot, false).also { v ->
+            // A heading for TalkBack on every API level (the XML attribute needs 28).
+            ViewCompat.setAccessibilityHeading(v.findViewById(R.id.tvShellRetryTitle), true)
+            v.findViewById<android.view.View>(R.id.btnShellRetry).setOnClickListener { reloadHome() }
+            v.findViewById<android.view.View>(R.id.btnShellRetrySignOut).setOnClickListener { confirmSignOut() }
+            shellRoot.addView(v)
+            retryView = v
+        }
+        view.visibility = android.view.View.VISIBLE
+        // The page beneath is out of reach for touch (the screen is opaque and clickable) and for
+        // TalkBack too.
+        web.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.findViewById<android.view.View>(R.id.tvShellRetryTitle)
+            .sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    }
+
+    private fun hideRetry() {
+        val view = retryView ?: return
+        view.visibility = android.view.View.GONE
+        web.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
+    /**
      * The session is over: the native sign-in, as the logout and the keyless open go, and nothing
      * loads (the page would only bounce to the account portal and ask there). Whoever saw it end
      * asks: the login state's watcher (revoked from another device, refused on any refresh), a
@@ -1614,6 +1933,9 @@ class WebAppActivity : AppCompatActivity() {
 
         /** Page -> shell: run the native sign-out orchestration. */
         private const val SIGNOUT_SCHEME = "pingolin-signout"
+
+        /** How long the check after the page went for the sign-in waits for the one refresher. */
+        private const val PAGE_SIGN_IN_REFRESH_WAIT_MS = 15_000L
 
         /**
          * The page's Upgrade CTA in shell mode. The web billing page must not

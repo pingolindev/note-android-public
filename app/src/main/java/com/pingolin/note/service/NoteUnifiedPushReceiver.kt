@@ -49,7 +49,7 @@ import org.unifiedpush.android.connector.data.PushMessage
  * Endpoint registration and tickle handling are intentionally a thin copy of
  * NoteFirebaseMessagingService: the server sends the same payload
  * (type="tickle" with the event in `kind`: "reminder" | "share" |
- * "notebook_share" | "sync" | "finish_shares") over both lanes, so keep the two in sync if either
+ * "notebook_share" | "sync" | "finish_shares" | "board_card") over both lanes, so keep the two in sync if either
  * changes.
  */
 class NoteUnifiedPushReceiver : MessagingReceiver() {
@@ -173,19 +173,21 @@ class NoteUnifiedPushReceiver : MessagingReceiver() {
             Log.w(TAG, "Non-UTF8 push payload")
             return
         }
-        // The dispatcher always sends type="tickle" with the event in `kind`
-        // ("reminder" | "share" | "notebook_share" | "sync" | "finish_shares"), so `kind` MUST be
-        // branched on first, see [NoteTickleHandler.handle].
-        val (type, kind) = try {
+        // The dispatcher always sends type="tickle" with the event in `kind` ("reminder"
+        // | "share" | "notebook_share" | "sync" | "finish_shares" | "board_card"), so
+        // `kind` MUST be branched on first: see [NoteTickleHandler.handle].
+        val (type, kind, refId) = try {
             val obj = JSONObject(text)
-            obj.optString("type", "") to obj.optString("kind", "").ifEmpty { null }
-        } catch (_: Exception) { "" to null }
+            Triple(obj.optString("type", ""), obj.optString("kind", "").ifEmpty { null }, obj.optString("refId", "").ifEmpty { null })
+        } catch (_: Exception) { Triple("", null, null) }
 
         val d = deps(context)
         if (!d.sessionManager().isLoggedIn()) {
             Log.d(TAG, "Ignoring push — not logged in")
             return
         }
+        // A store age check holds the app: a push wakes nothing (no sync, no notification).
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(context, d.sessionManager().getUserId())) return
         // Device-local notification categories (Settings → Notification
         // categories). The server does not gate by category, so these
         // client-side checks are where the "Reminders" / "Shared notes"
@@ -193,7 +195,7 @@ class NoteUnifiedPushReceiver : MessagingReceiver() {
         // it's a data pull, not a user-facing notification.
         val sm = d.sessionManager()
         when (val tag = kind ?: type) {
-            "share", ShareNotice.NOTEBOOK_KIND -> if (sm.areShareNotificationsEnabled()) {
+            "share", ShareNotice.NOTEBOOK_KIND -> if (com.pingolin.note.minorpush.MinorPushes.mayShowShare(sm)) {
                 showShareNotification(context, sm, tag)
             }
             "identities" -> {
@@ -216,7 +218,9 @@ class NoteUnifiedPushReceiver : MessagingReceiver() {
                 com.pingolin.note.domain.repository.InvitationFinisher.wanted()
                 com.pingolin.note.worker.SyncWorker.enqueueImmediateSync(context)
             }
-            "reminder", "tickle" -> if (sm.areReminderNotificationsEnabled()) {
+            // A card on a board was given to this person: the note's id is all the push says.
+            BoardCardNotice.KIND -> BoardCardNotice.deliver(context, sm, refId)
+            "reminder", "tickle" -> if (com.pingolin.note.minorpush.MinorPushes.mayShowReminderPush(sm)) {
                 ReminderTickleWorker.schedule(context)
             }
             else -> Log.d(TAG, "Ignoring push: type=$type kind=$kind")
@@ -234,8 +238,8 @@ class NoteUnifiedPushReceiver : MessagingReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(ShareNotice.title(kind))
-            .setContentText(ShareNotice.text(kind))
+            .setContentTitle(ShareNotice.title(context, kind))
+            .setContentText(ShareNotice.text(context, kind))
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(androidx.core.content.ContextCompat.getColor(context, R.color.primary))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

@@ -37,6 +37,7 @@ import androidx.activity.viewModels
 import androidx.core.text.HtmlCompat
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.pingolin.note.R
@@ -60,13 +61,20 @@ import kotlinx.coroutines.launch
  *    email deep-links back into this activity and immediately verifies.
  */
 @AndroidEntryPoint
-class AuthActivity : AppCompatActivity() {
+class AuthActivity : AppCompatActivity(), com.pingolin.note.storeage.StoreAgeCheck.Host {
 
     private lateinit var binding: ActivityAuthBinding
     private val viewModel: AuthViewModel by viewModels()
 
     @Inject
     lateinit var pendingShareStore: com.pingolin.note.util.PendingShareStore
+
+    /** Store age checks: a first launch signed out asks from here; a sign-in is checked before the notes. */
+    @Inject
+    lateinit var storeAgeCheck: com.pingolin.note.storeage.StoreAgeCheck
+
+    @Inject
+    lateinit var vermontCheck: com.pingolin.note.minorpush.VermontCheck
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,6 +94,18 @@ class AuthActivity : AppCompatActivity() {
         setupUI()
         setupEmailVerificationUI()
         observeViewModel()
+        // A first launch's store check may find a change a parent hasn't approved
+        // (store age checks): its screen, signed in or not.
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                storeAgeCheck.hold.collect { hold ->
+                    if (hold?.changeWaiting != null && !isFinishing) {
+                        startActivity(com.pingolin.note.storeage.StoreAgeActivity.intent(this@AuthActivity))
+                        finish()
+                    }
+                }
+            }
+        }
 
         handleIntent(intent)
     }
@@ -222,7 +242,9 @@ class AuthActivity : AppCompatActivity() {
      * `announceForAccessibility` because a TextInputLayout error is announced on
      * focus, and the focus is usually still on the button that was just pressed.
      */
-    private fun showFormError(message: String) {
+    private fun showFormError(english: String) {
+        // The view model's lines are this app's English ones; shown in the reader's language.
+        val message = com.pingolin.note.util.PlainLines.local(this, english)
         binding.tilPassword.error = message
         binding.tilPassword.isErrorEnabled = true
         binding.root.announceForAccessibility(message)
@@ -248,6 +270,10 @@ class AuthActivity : AppCompatActivity() {
                     }
                     is AuthUiState.Success -> {
                         binding.progressBar.visibility = View.GONE
+                        // A sign-in (T2): the router checks the store's age before the notes open.
+                        storeAgeCheck.signedIn()
+                        // And a minor's device in Vermont is checked now (minorpush/).
+                        vermontCheck.signedIn()
                         navigateToMain()
                     }
                     is AuthUiState.Error -> {
@@ -358,7 +384,7 @@ class AuthActivity : AppCompatActivity() {
         // Bound after show() so a code that can't be right leaves the dialog
         // open without spending one of the attempt's tries.
         dialog.setOnShowListener {
-            retryMessage?.let {
+            retryMessage?.let { com.pingolin.note.util.PlainLines.local(this, it) }?.let {
                 input.error = it
                 input.announceForAccessibility(it)
             }

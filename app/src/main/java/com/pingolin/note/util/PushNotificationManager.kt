@@ -90,8 +90,16 @@ class PushNotificationManager @Inject constructor(
      *  pick the preferred provider and register. If it is configured,
      *  do nothing; don't second-guess the user's previous choice. */
     suspend fun autoDetectAndRegister(): RegistrationResult? {
+        // A session that died (clearAuthOnly) took the FCM token and left the
+        // choice: the next start fetches the token again, or the device would
+        // stay unregistered after the sign-in that follows.
+        if (currentProvider() == Provider.FCM && sessionManager.getPushToken() == null) {
+            return registerWithFcm()
+        }
         if (currentProvider() != Provider.NONE) {
             Log.d(TAG, "Push already configured: ${currentProvider()}")
+            // Registered before FCM auto-init was off: Firebase keeps refreshing the token.
+            if (currentProvider() == Provider.FCM) fcmTokenProvider.keepFresh()
             return null
         }
         return registerWith(preferredProvider())

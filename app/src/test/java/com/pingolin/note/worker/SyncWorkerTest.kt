@@ -71,6 +71,9 @@ class SyncWorkerTest {
 
     private lateinit var worker: SyncWorker
 
+    /** A minor's Vermont check: an adult's account here, so nothing to ask. */
+    private val vermontCheck = mockk<dagger.Lazy<com.pingolin.note.minorpush.VermontCheck>>(relaxed = true)
+
     @Before
     fun setup() {
         MockKAnnotations.init(this)
@@ -94,7 +97,7 @@ class SyncWorkerTest {
         every { invitationFinisher.signedInAccount() } returns ACCOUNT
         coEvery { invitationFinisher.afterSync(any()) } returns emptyList()
 
-        worker = SyncWorker(context, workerParams, syncRepository, itemDao, reminderDao, quotaManager, syncStatus, invitationFinisher)
+        worker = SyncWorker(context, workerParams, syncRepository, itemDao, reminderDao, quotaManager, syncStatus, invitationFinisher, vermontCheck)
     }
 
     @After
@@ -118,6 +121,29 @@ class SyncWorkerTest {
 
         assertEquals(ListenableWorker.Result.success(), result)
         coVerify { syncRepository.sync() }
+    }
+
+    /**
+     * While a store age check holds the app for this account (or a parent hasn't approved the
+     * latest change), background work does nothing: no sync, and nothing retried.
+     */
+    @Test
+    fun `no sync while a store age check holds the app`() = runTest {
+        val dir = java.nio.file.Files.createTempDirectory("no-backup").toFile()
+        every { context.noBackupFilesDir } returns dir
+        val marks = com.pingolin.note.storeage.FileStoreAgeMarks.of(context)
+        try {
+            marks.holdYounger(ACCOUNT)
+            assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            marks.releaseYounger()
+            marks.holdChange("privacy-1.1")
+            assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            coVerify(exactly = 0) { syncRepository.sync() }
+        } finally {
+            marks.releaseYounger()
+            marks.releaseChange()
+            dir.deleteRecursively()
+        }
     }
 
     @Test
@@ -250,7 +276,7 @@ class SyncWorkerTest {
         coEvery { syncRepository.sync() } throws IOException("Still failing")
 
         // Recreate worker with updated params
-        worker = SyncWorker(context, workerParams, syncRepository, itemDao, reminderDao, quotaManager, syncStatus, invitationFinisher)
+        worker = SyncWorker(context, workerParams, syncRepository, itemDao, reminderDao, quotaManager, syncStatus, invitationFinisher, vermontCheck)
 
         val result = worker.doWork()
 
@@ -263,7 +289,7 @@ class SyncWorkerTest {
 
         coEvery { syncRepository.sync() } throws IOException("Timeout")
 
-        worker = SyncWorker(context, workerParams, syncRepository, itemDao, reminderDao, quotaManager, syncStatus, invitationFinisher)
+        worker = SyncWorker(context, workerParams, syncRepository, itemDao, reminderDao, quotaManager, syncStatus, invitationFinisher, vermontCheck)
 
         val result = worker.doWork()
 

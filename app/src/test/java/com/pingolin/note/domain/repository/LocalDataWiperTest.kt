@@ -257,4 +257,19 @@ class LocalDataWiperTest {
         verify { editor.clear() }
         verify { editor.apply() }
     }
+
+    @Test
+    fun `wipeBlocking forgets the answer to Google's scanner question, so the next account is asked`() = runTest {
+        every { context.cacheDir } returns null
+        val scanPrefs: SharedPreferences = mockk(relaxed = true)
+        val editor: SharedPreferences.Editor = mockk(relaxed = true)
+        every { context.getSharedPreferences("scan_consent", Context.MODE_PRIVATE) } returns scanPrefs
+        every { scanPrefs.edit() } returns editor
+        every { editor.remove("google_scanner_allowed") } returns editor
+
+        wiper().wipeBlocking()
+
+        verify { editor.remove("google_scanner_allowed") }
+        verify { editor.apply() }
+    }
 }

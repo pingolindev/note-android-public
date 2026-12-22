@@ -77,6 +77,12 @@ class SettingsFragment : Fragment() {
     @Inject
     lateinit var noteApi: NoteApi
 
+    @Inject
+    lateinit var storeAgeCheck: com.pingolin.note.storeage.StoreAgeCheck
+
+    @Inject
+    lateinit var vermontCheck: com.pingolin.note.minorpush.VermontCheck
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -101,6 +107,7 @@ class SettingsFragment : Fragment() {
         setupSecuritySection()
         setupActionsSection()
         setupCrashLogsSection()
+        setupStoreAgeTestEntry()
         setupVersionLine()
         applySectionFocus()
     }
@@ -231,9 +238,9 @@ class SettingsFragment : Fragment() {
         refreshNotificationDetailLabel()
         binding.btnNotificationDetail.setOnClickListener {
             val labels = arrayOf(
-                "Titles and content: “Groceries: milk, eggs…”",
-                "Titles only: “Groceries”",
-                "Generic: “Tap to view”",
+                getString(R.string.settings_notif_detail_full_example),
+                getString(R.string.settings_notif_detail_titles_example),
+                getString(R.string.settings_notif_detail_generic_example),
             )
             val values = arrayOf(
                 SessionManager.NOTIF_DETAIL_FULL,
@@ -244,7 +251,7 @@ class SettingsFragment : Fragment() {
                 .coerceAtLeast(0)
 
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Notification detail")
+                .setTitle(R.string.settings_notification_detail)
                 .setSingleChoiceItems(labels, current) { dialog, which ->
                     sessionManager.setNotificationDetailLevel(values[which])
                     refreshNotificationDetailLabel()
@@ -253,7 +260,7 @@ class SettingsFragment : Fragment() {
                     refreshHomeScreenSurfaces()
                     dialog.dismiss()
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
     }
@@ -261,9 +268,9 @@ class SettingsFragment : Fragment() {
     private fun refreshNotificationDetailLabel() {
         binding.tvNotificationDetailValue.text =
             when (sessionManager.getNotificationDetailLevel()) {
-                SessionManager.NOTIF_DETAIL_TITLES -> "Titles only"
-                SessionManager.NOTIF_DETAIL_GENERIC -> "Generic"
-                else -> "Titles and content"
+                SessionManager.NOTIF_DETAIL_TITLES -> getString(R.string.settings_notif_detail_titles)
+                SessionManager.NOTIF_DETAIL_GENERIC -> getString(R.string.settings_notif_detail_generic)
+                else -> getString(R.string.settings_notif_detail_full)
             }
     }
 
@@ -360,9 +367,9 @@ class SettingsFragment : Fragment() {
 
     private fun updatePrimaryDeliverySubtitle() {
         binding.tvPrimaryDeliverySubtitle.text = if (binding.chipPushUnifiedPush.isChecked) {
-            "Google-free. Requires a distributor app like ntfy."
+            getString(R.string.settings_push_unifiedpush_subtitle)
         } else {
-            "Battery efficient. Requires Google Play Services."
+            getString(R.string.settings_push_fcm_subtitle)
         }
     }
 
@@ -392,14 +399,14 @@ class SettingsFragment : Fragment() {
             else -> false
         }
         val label = when (pushType) {
-            SessionManager.PUSH_TYPE_FCM -> "Google FCM"
-            SessionManager.PUSH_TYPE_UNIFIEDPUSH -> "UnifiedPush"
+            SessionManager.PUSH_TYPE_FCM -> getString(R.string.settings_push_fcm)
+            SessionManager.PUSH_TYPE_UNIFIEDPUSH -> getString(R.string.settings_push_unifiedpush)
             else -> null
         }
         binding.tvPushStatus.text = when {
-            label == null -> "Status: Not configured"
-            !primaryOk -> "Status: $label · registration pending"
-            else -> "Status: $label"
+            label == null -> getString(R.string.settings_push_status_none)
+            !primaryOk -> getString(R.string.settings_push_status_pending, label)
+            else -> getString(R.string.settings_push_status, label)
         }
         // Green check only once the provider is actually live (token/endpoint
         // on file); no icon while pending or unconfigured.
@@ -418,7 +425,7 @@ class SettingsFragment : Fragment() {
         val distributors = pushNotificationManager.getUnifiedPushDistributors()
         if (distributors.isEmpty()) {
             binding.tvDistributorStatus.text =
-                "No UnifiedPush distributor apps installed. Install ntfy or another distributor."
+                getString(R.string.settings_no_distributor_apps)
             binding.btnSelectDistributor.isEnabled = false
         } else {
             binding.btnSelectDistributor.isEnabled = true
@@ -428,9 +435,9 @@ class SettingsFragment : Fragment() {
             // failed register would show as success while push never
             // arrives. Report the three states separately.
             binding.tvDistributorStatus.text = when {
-                hasEndpoint && sessionManager.isPushTokenSynced() -> "Registered"
-                hasEndpoint -> "Finishing registration…"
-                else -> "${distributors.size} distributor(s) available"
+                hasEndpoint && sessionManager.isPushTokenSynced() -> getString(R.string.settings_distributor_registered)
+                hasEndpoint -> getString(R.string.settings_distributor_finishing)
+                else -> resources.getQuantityString(R.plurals.settings_distributors_available, distributors.size, distributors.size)
             }
         }
     }
@@ -440,7 +447,7 @@ class SettingsFragment : Fragment() {
         if (distributors.isEmpty()) {
             Toast.makeText(
                 requireContext(),
-                "No UnifiedPush distributors installed",
+                getString(R.string.settings_no_distributors),
                 Toast.LENGTH_LONG,
             ).show()
             return
@@ -456,13 +463,13 @@ class SettingsFragment : Fragment() {
         }.toTypedArray()
 
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Select Distributor")
+            .setTitle(R.string.settings_select_distributor_title)
             .setItems(displayNames) { _, which ->
                 val selected = distributors[which]
                 val result = pushNotificationManager.registerWithUnifiedPushDistributor(selected)
                 handlePushRegistrationResult(result)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -472,11 +479,11 @@ class SettingsFragment : Fragment() {
         when (result) {
             is PushNotificationManager.RegistrationResult.Success -> {
                 val name = when (result.provider) {
-                    PushNotificationManager.Provider.FCM -> "Google FCM"
-                    PushNotificationManager.Provider.UNIFIEDPUSH -> "UnifiedPush"
-                    PushNotificationManager.Provider.NONE -> "None"
+                    PushNotificationManager.Provider.FCM -> getString(R.string.settings_push_fcm)
+                    PushNotificationManager.Provider.UNIFIEDPUSH -> getString(R.string.settings_push_unifiedpush)
+                    PushNotificationManager.Provider.NONE -> getString(R.string.settings_push_none)
                 }
-                Toast.makeText(requireContext(), "Registered with $name", Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), getString(R.string.settings_push_registered_with, name), Toast.LENGTH_SHORT).show()
                 updatePushStatus()
                 updateUnifiedPushDistributorStatus()
             }
@@ -489,8 +496,8 @@ class SettingsFragment : Fragment() {
                 // that reads like a failure.
                 val waiting = when (result.provider) {
                     PushNotificationManager.Provider.UNIFIEDPUSH ->
-                        "Waiting for your distributor app…"
-                    else -> "Finishing registration…"
+                        getString(R.string.settings_push_waiting_distributor)
+                    else -> getString(R.string.settings_distributor_finishing)
                 }
                 Toast.makeText(requireContext(), waiting, Toast.LENGTH_SHORT).show()
                 updatePushStatus(result.provider)
@@ -499,7 +506,7 @@ class SettingsFragment : Fragment() {
             is PushNotificationManager.RegistrationResult.Failure -> {
                 Toast.makeText(
                     requireContext(),
-                    "Registration failed: ${result.error}",
+                    getString(R.string.settings_push_registration_failed, result.error),
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -614,8 +621,8 @@ class SettingsFragment : Fragment() {
                 binding.switchPinLock.isChecked = false
                 biometricAuthManager.authenticate(
                     activity = requireActivity() as androidx.fragment.app.FragmentActivity,
-                    title = "Enable biometric lock",
-                    subtitle = "Verify your identity to enable biometric unlock",
+                    title = getString(R.string.settings_biometric_enable_title),
+                    subtitle = getString(R.string.settings_biometric_enable_subtitle),
                     onSuccess = {
                         sessionManager.setAppLockMethod(SessionManager.APP_LOCK_BIOMETRICS)
                         // Keep the PIN hash: it's the fallback if biometrics fail.
@@ -628,7 +635,7 @@ class SettingsFragment : Fragment() {
                         if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
                             errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
                         ) {
-                            Toast.makeText(requireContext(), "Authentication failed", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(requireContext(), getString(R.string.settings_authentication_failed), Toast.LENGTH_SHORT).show()
                         }
                     },
                 )
@@ -660,7 +667,11 @@ class SettingsFragment : Fragment() {
         // Auto-lock timeout
         updateAutoLockLabel(viewModel.getAutoLockTimeout())
         binding.btnAutoLockTimeout.setOnClickListener {
-            val options = arrayOf("Immediately", "After 1 minute", "After 5 minutes")
+            val options = arrayOf(
+                getString(R.string.settings_auto_lock_immediately),
+                getString(R.string.settings_auto_lock_1_min),
+                getString(R.string.settings_auto_lock_5_min),
+            )
             val values = longArrayOf(
                 SessionManager.AUTO_LOCK_IMMEDIATELY,
                 SessionManager.AUTO_LOCK_1_MIN,
@@ -669,13 +680,13 @@ class SettingsFragment : Fragment() {
             val currentIndex = values.indexOf(viewModel.getAutoLockTimeout()).coerceAtLeast(0)
 
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Auto-lock timeout")
+                .setTitle(R.string.settings_auto_lock)
                 .setSingleChoiceItems(options, currentIndex) { dialog, which ->
                     viewModel.setAutoLockTimeout(values[which])
                     updateAutoLockLabel(values[which])
                     dialog.dismiss()
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
     }
@@ -688,9 +699,9 @@ class SettingsFragment : Fragment() {
 
     private fun updateAutoLockLabel(timeout: Long) {
         val label = when (timeout) {
-            SessionManager.AUTO_LOCK_1_MIN -> "After 1 minute"
-            SessionManager.AUTO_LOCK_5_MIN -> "After 5 minutes"
-            else -> "Immediately"
+            SessionManager.AUTO_LOCK_1_MIN -> getString(R.string.settings_auto_lock_1_min)
+            SessionManager.AUTO_LOCK_5_MIN -> getString(R.string.settings_auto_lock_5_min)
+            else -> getString(R.string.settings_auto_lock_immediately)
         }
         binding.tvAutoLockValue.text = label
     }
@@ -711,6 +722,8 @@ class SettingsFragment : Fragment() {
             hint = getString(hintRes)
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            // Not the monospace a password type set in code brings: the hint fits in every language.
+            typeface = android.graphics.Typeface.DEFAULT
             filters = arrayOf(android.text.InputFilter.LengthFilter(4))
             setSingleLine(true)
         }
@@ -721,17 +734,17 @@ class SettingsFragment : Fragment() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.app_lock_enter_pin))
             .setView(pinDialogContainer(pinEditText))
-            .setPositiveButton("Next") { _, _ ->
+            .setPositiveButton(R.string.next) { _, _ ->
                 val pin = readAndClearPin(pinEditText)
                 if (pin.size == 4) {
                     showConfirmPinDialog(pin)
                 } else {
                     pin.fill('\u0000')
                     binding.switchPinLock.isChecked = false
-                    Toast.makeText(requireContext(), "PIN must be 4 digits", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(requireContext(), getString(R.string.settings_pin_four_digits), Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Cancel") { _, _ ->
+            .setNegativeButton(R.string.cancel) { _, _ ->
                 readAndClearPin(pinEditText).fill('\u0000')
                 binding.switchPinLock.isChecked = false
             }
@@ -750,8 +763,8 @@ class SettingsFragment : Fragment() {
             .setView(pinDialogContainer(confirmPinEditText))
             // Confirm handled in the OnShowListener so the dialog doesn't auto-dismiss
             // while the async PBKDF2 hash runs.
-            .setPositiveButton("Confirm", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.confirm, null)
+            .setNegativeButton(R.string.cancel) { _, _ ->
                 readAndClearPin(confirmPinEditText).fill('\u0000')
                 originalPin.fill('\u0000')
                 binding.switchPinLock.isChecked = false
@@ -812,19 +825,19 @@ class SettingsFragment : Fragment() {
         val pinEditText = newPinEditText(R.string.app_lock_enter_pin)
 
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Set backup PIN")
-            .setMessage("A 4-digit PIN is needed as a backup for when biometrics aren't available.")
+            .setTitle(R.string.settings_backup_pin_title)
+            .setMessage(R.string.settings_backup_pin_message)
             .setView(pinDialogContainer(pinEditText))
-            .setPositiveButton("Next") { _, _ ->
+            .setPositiveButton(R.string.next) { _, _ ->
                 val pin = readAndClearPin(pinEditText)
                 if (pin.size == 4) {
                     showConfirmPinForBiometricDialog(pin)
                 } else {
                     pin.fill('\u0000')
-                    Toast.makeText(requireContext(), "PIN must be 4 digits", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(requireContext(), getString(R.string.settings_pin_four_digits), Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Cancel") { _, _ ->
+            .setNegativeButton(R.string.cancel) { _, _ ->
                 readAndClearPin(pinEditText).fill('\u0000')
             }
             .setOnCancelListener {
@@ -841,8 +854,8 @@ class SettingsFragment : Fragment() {
             .setView(pinDialogContainer(confirmPinEditText))
             // Confirm handled in the OnShowListener so the dialog doesn't auto-dismiss
             // while the async PBKDF2 hash runs.
-            .setPositiveButton("Confirm", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.confirm, null)
+            .setNegativeButton(R.string.cancel) { _, _ ->
                 readAndClearPin(confirmPinEditText).fill('\u0000')
                 originalPin.fill('\u0000')
             }
@@ -871,7 +884,7 @@ class SettingsFragment : Fragment() {
                     try {
                         val pinHash = withContext(Dispatchers.Default) { hashPin(originalPin) }
                         sessionManager.setAppLockPinHash(pinHash)
-                        Toast.makeText(requireContext(), "Backup PIN set", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), getString(R.string.settings_backup_pin_set), Toast.LENGTH_SHORT).show()
                         binding.switchBiometric.isChecked = true
                     } finally {
                         // Always wipe the PINs AND dismiss the dialog, even if the
@@ -938,13 +951,13 @@ class SettingsFragment : Fragment() {
 
         binding.btnLogout.setOnClickListener {
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Logout")
-                .setMessage("Log out? Any unsynced changes will be uploaded first. If you're offline, unsynced notes may be lost.")
-                .setPositiveButton("Logout") { _, _ ->
+                .setTitle(R.string.sign_out_title)
+                .setMessage(R.string.sign_out_message)
+                .setPositiveButton(R.string.sign_out_confirm) { _, _ ->
                     viewModel.logout()
                     navigateToAuth()
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
 
@@ -957,21 +970,21 @@ class SettingsFragment : Fragment() {
     private fun setupCrashLogsSection() {
         val logs = crashReporter.getCrashLogs()
         binding.tvCrashLogCount.text = if (logs.isEmpty()) {
-            "No crash logs"
+            getString(R.string.settings_no_crash_logs)
         } else {
-            "${logs.size} crash log${if (logs.size > 1) "s" else ""}"
+            resources.getQuantityString(R.plurals.settings_crash_log_count, logs.size, logs.size)
         }
 
         binding.btnCrashLogs.setOnClickListener {
             val crashLogs = crashReporter.getCrashLogs()
             if (crashLogs.isEmpty()) {
-                Toast.makeText(requireContext(), "No crash logs", Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), getString(R.string.settings_no_crash_logs), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
             val names = crashLogs.map { "${it.fileName} (${it.getFormattedTimestamp()})" }.toTypedArray()
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Crash Logs (${crashLogs.size})")
+                .setTitle(getString(R.string.settings_crash_logs_title, crashLogs.size))
                 .setItems(names) { _, which ->
                     val log = crashLogs[which]
                     val content = crashReporter.readCrashLog(log.fileName)
@@ -979,16 +992,49 @@ class SettingsFragment : Fragment() {
                         showCrashLogDialog(log.fileName, content)
                     }
                 }
-                .setNeutralButton("Export All") { _, _ ->
+                .setNeutralButton(R.string.settings_crash_logs_export_all) { _, _ ->
                     exportAllCrashLogs()
                 }
-                .setNegativeButton("Delete All") { _, _ ->
+                .setNegativeButton(R.string.settings_crash_logs_delete_all) { _, _ ->
                     crashReporter.deleteAllCrashLogs()
-                    binding.tvCrashLogCount.text = "No crash logs"
-                    Toast.makeText(requireContext(), "All crash logs deleted", Toast.LENGTH_SHORT).show()
+                    binding.tvCrashLogCount.text = getString(R.string.settings_no_crash_logs)
+                    Toast.makeText(requireContext(), getString(R.string.settings_crash_logs_deleted), Toast.LENGTH_SHORT).show()
                 }
-                .setPositiveButton("Close", null)
+                .setPositiveButton(R.string.close, null)
                 .show()
+        }
+    }
+
+    /**
+     * Dev builds only: the store age check's test answers (StoreAgeTestScenario),
+     * since Google Play answers only the installs it made. Hidden: seven taps on
+     * the version line open them, and nothing says so. Wired in code, so a prod
+     * build carries neither the entry nor its words.
+     */
+    private fun setupStoreAgeTestEntry() {
+        if (!com.pingolin.note.BuildConfig.STORE_AGE_TEST) return
+        // A long press: the region answer for the minor-pushes check (the dev Worker pretends).
+        binding.tvVersion.setOnLongClickListener {
+            val choices = arrayOf("Region: ask the Worker", "Region: pretend Vermont", "Region: pretend elsewhere")
+            val values = arrayOf<String?>(null, "vermont", "elsewhere")
+            val current = values.indexOf(com.pingolin.note.storeage.StoreAgeTestScenario.regionPretend(requireContext()))
+            MaterialAlertDialogBuilder(requireContext())
+                .setSingleChoiceItems(choices, current) { dialog, which ->
+                    com.pingolin.note.storeage.StoreAgeTestScenario.pretendRegion(requireContext(), values[which])
+                    dialog.dismiss()
+                    vermontCheck.testNow()
+                }
+                .setNegativeButton("Close", null)
+                .show()
+            true
+        }
+        var taps = 0
+        binding.tvVersion.setOnClickListener {
+            taps++
+            if (taps >= 7) {
+                taps = 0
+                com.pingolin.note.storeage.StoreAgeTestPicker.show(requireActivity(), storeAgeCheck)
+            }
         }
     }
 
@@ -996,20 +1042,20 @@ class SettingsFragment : Fragment() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(fileName)
             .setMessage(content)
-            .setPositiveButton("Share") { _, _ ->
+            .setPositiveButton(R.string.share) { _, _ ->
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Crash Log: $fileName")
+                    putExtra(Intent.EXTRA_SUBJECT, getString(R.string.settings_crash_log_subject, fileName))
                     putExtra(Intent.EXTRA_TEXT, content)
                 }
-                startActivity(Intent.createChooser(shareIntent, "Share crash log"))
+                startActivity(Intent.createChooser(shareIntent, getString(R.string.settings_crash_log_share)))
             }
-            .setNeutralButton("Copy") { _, _ ->
+            .setNeutralButton(R.string.copy) { _, _ ->
                 val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Crash Log", content))
-                Toast.makeText(requireContext(), "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.settings_crash_log_clip), content))
+                Toast.makeText(requireContext(), getString(R.string.settings_copied), Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Close", null)
+            .setNegativeButton(R.string.close, null)
             .show()
     }
 
@@ -1024,16 +1070,16 @@ class SettingsFragment : Fragment() {
         }
 
         if (allContent.isBlank()) {
-            Toast.makeText(requireContext(), "No crash logs to export", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), getString(R.string.settings_no_crash_logs_to_export), Toast.LENGTH_SHORT).show()
             return
         }
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Pingolin Note - Crash Logs")
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.settings_crash_logs_subject))
             putExtra(Intent.EXTRA_TEXT, allContent)
         }
-        startActivity(Intent.createChooser(shareIntent, "Export crash logs"))
+        startActivity(Intent.createChooser(shareIntent, getString(R.string.settings_export_crash_logs)))
     }
 
     private fun navigateToAuth() {

@@ -69,7 +69,7 @@ class DeleteAccountOpensDirectlyTest {
     @Test
     fun `every way out without a deletion ends the flow`() {
         val flow = read("settings/DeleteAccountFlow.kt")
-        val negatives = Regex("""\.setNegativeButton\("[^"]+"\) \{ _, _ -> end\(\) \}""").findAll(flow).count()
+        val negatives = Regex("""\.setNegativeButton\(R\.string\.[a-z_]+\) \{ _, _ -> end\(\) \}""").findAll(flow).count()
         val anyNegative = Regex("""\.setNegativeButton\(""").findAll(flow).count()
         val cancels = Regex("""\.setOnCancelListener \{ end\(\) \}""").findAll(flow).count()
         // The warning, the password and the credit question: three dialogs.

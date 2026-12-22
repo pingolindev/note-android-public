@@ -94,6 +94,16 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.PingolinNote" />
 
+        <!-- Store age checks: in place of the notes when the store says the person
+             is younger than the account's age group, or a parent hasn't approved
+             the latest change (storeage/). Started with CLEAR_TASK, so it is the
+             task's only screen. Not exported. -->
+        <activity
+            android:name=".storeage.StoreAgeActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.PingolinNote" />
+
         <!-- There is no native import Activity: import runs in the page (Settings
              → Import notes). The parsers and ImportRepository are deliberately
              part of the app: they are unit-tested and encode provider-specific
@@ -158,7 +168,7 @@
             android:name=".service.QuickCaptureTileService"
             android:exported="true"
             android:icon="@drawable/ic_note"
-            android:label="Quick Note"
+            android:label="@string/tile_quick_note"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -173,6 +183,12 @@
                 <action android:name="com.pingolin.note.ACTION_UNPIN" />
             </intent-filter>
         </receiver>
+
+        <!-- 06:01 in Vermont: a minor's reminders held at night show now
+             (minorpush/). Only the app's own alarm reaches it. -->
+        <receiver
+            android:name=".minorpush.MinorPushReleaseReceiver"
+            android:exported="false" />
 
         <!-- Reminder notification receiver -->
         <receiver

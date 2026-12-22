@@ -18,6 +18,9 @@
 
 package com.pingolin.note.util
 
+import android.content.Context
+import com.pingolin.note.R
+
 /**
  * Render-time redaction for the local surfaces, applying
  * SessionManager's notification-detail level (Signal-style
@@ -42,16 +45,16 @@ object NotificationDetail {
     /** Body line of the reminder notification. The only content a
      *  reminder carries is the note's title, so full and titles render
      *  the same; generic drops it. */
-    fun reminderBody(level: String, noteTitle: String?): String =
+    fun reminderBody(context: Context, level: String, noteTitle: String?): String =
         when (level) {
-            SessionManager.NOTIF_DETAIL_GENERIC -> "Tap to view your note"
-            else -> noteTitle?.takeIf { it.isNotBlank() } ?: "Tap to view your note"
+            SessionManager.NOTIF_DETAIL_GENERIC -> context.getString(R.string.notif_reminder_body_generic)
+            else -> noteTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.notif_reminder_body_generic)
         }
 
-    fun pinnedTitle(level: String, noteTitle: String?): String =
+    fun pinnedTitle(context: Context, level: String, noteTitle: String?): String =
         when (level) {
-            SessionManager.NOTIF_DETAIL_GENERIC -> "Pinned note"
-            else -> noteTitle?.takeIf { it.isNotBlank() } ?: "Note"
+            SessionManager.NOTIF_DETAIL_GENERIC -> context.getString(R.string.notif_pinned_title_generic)
+            else -> noteTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.notif_pinned_title_untitled)
         }
 
     /** Body/preview of the pinned-note notification, or null when the
@@ -72,10 +75,10 @@ object NotificationDetail {
      *  notifications they have no lock-screen VISIBILITY_PRIVATE boundary,
      *  so the caller passes an effective level already forced to generic
      *  when App Lock is on. generic drops the decrypted title. */
-    fun widgetTitle(level: String, noteTitle: String?): String =
+    fun widgetTitle(context: Context, level: String, noteTitle: String?): String =
         when (level) {
-            SessionManager.NOTIF_DETAIL_GENERIC -> "Locked note"
-            else -> noteTitle?.takeIf { it.isNotBlank() } ?: "Untitled"
+            SessionManager.NOTIF_DETAIL_GENERIC -> context.getString(R.string.widget_locked_note)
+            else -> noteTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.widget_untitled)
         }
 
     /** Body/preview for a home-screen widget note row, or null when the

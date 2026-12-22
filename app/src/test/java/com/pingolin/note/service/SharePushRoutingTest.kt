@@ -110,6 +110,45 @@ class SharePushRoutingTest {
         assertEquals(emptyList<Pair<String?, String?>>(), posted())
     }
 
+    /**
+     * A minor whose device is in Vermont: a share
+     * notice only with `shared_notes` turned on
+     * (and never at night, VermontRuleTest).
+     */
+    @Test
+    fun `a Vermont minor gets no share notice with shared notes off`() = runTest {
+        every { sessionManager.isMinorAccount() } returns true
+        every { sessionManager.getVermontAnswer() } returns true
+        every { sessionManager.getMinorKindsOn() } returns setOf("reminders")
+        NoteTickleHandler(context, sessionManager, noteApi, identityRecheck).handle("share", "tickle")
+        unifiedPush("notebook_share")
+        assertEquals(emptyList<Pair<String?, String?>>(), posted())
+        // Not in Vermont: as before.
+        every { sessionManager.getVermontAnswer() } returns false
+        NoteTickleHandler(context, sessionManager, noteApi, identityRecheck).handle("share", "tickle")
+        assertEquals(listOf(noteNotice), posted())
+    }
+
+    /** While a store age check holds the app for this account, a push wakes nothing. */
+    @Test
+    fun `a push wakes nothing while a store age check holds the app`() = runTest {
+        val account = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        every { sessionManager.getUserId() } returns account
+        val marks = com.pingolin.note.storeage.FileStoreAgeMarks.of(context)
+        marks.holdYounger(account)
+        try {
+            NoteTickleHandler(context, sessionManager, noteApi, identityRecheck).handle("share", "tickle")
+            unifiedPush("notebook_share")
+            assertEquals(emptyList<Pair<String?, String?>>(), posted())
+            // Someone else's hold on this phone doesn't hold this account.
+            marks.holdYounger("9a0c7a18-5f4b-4d7e-8f0e-1c2b3d4e5f60")
+            NoteTickleHandler(context, sessionManager, noteApi, identityRecheck).handle("share", "tickle")
+            assertEquals(listOf(noteNotice), posted())
+        } finally {
+            marks.releaseYounger()
+        }
+    }
+
     @Test
     fun `unifiedpush - the dispatcher's notebook_share payload posts the notebook notice`() {
         unifiedPush("notebook_share")

@@ -286,6 +286,23 @@ class UserMetadataStoreTest {
         assertEquals(1, updates)
     }
 
+    /** The account's default editor mode lives in this blob beside the pins
+     *  (`defaultEditorMode`, written by the web UI: Note web's
+     *  lib/defaultEditorMode). Every rewrite from here keeps it. */
+    @Test
+    fun `aPinWrite_keepsTheAccountsDefaultEditorMode`() = runTest {
+        stored = metadataRow(
+            """{"notebooks":[],"editorModes":{},"defaultEditorMode":"hybrid","newerField":{"a":1}}"""
+        )
+
+        store.setPin("note-a", "markdown", "hybrid")
+        store.clearPins()
+
+        assertEquals(2, updates)
+        assertEquals("hybrid", storedBlob().getString("defaultEditorMode"))
+        assertEquals(1, storedBlob().getJSONObject("newerField").getInt("a"))
+    }
+
     // --- a list this device cannot read --------------------------------------
 
     /** After a password reset the list on the server is sealed with the old key until the page

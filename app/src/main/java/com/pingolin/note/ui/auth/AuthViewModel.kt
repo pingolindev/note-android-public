@@ -104,7 +104,7 @@ class AuthViewModel @Inject constructor(
      */
     fun login(email: String, password: String) {
         if (email.isBlank() || password.isBlank()) {
-            _uiState.value = AuthUiState.Error("Enter your email and password")
+            _uiState.value = AuthUiState.Error(ENTER_EMAIL_AND_PASSWORD)
             return
         }
 
@@ -291,7 +291,7 @@ class AuthViewModel @Inject constructor(
         val email = pendingTwoFactorEmail
         val password = pendingTwoFactorPassword
         if (token == null || email == null || password == null) {
-            _uiState.value = AuthUiState.Error("That sign-in attempt timed out. Enter your password again.")
+            _uiState.value = AuthUiState.Error(SIGN_IN_TIMED_OUT)
             clearTwoFactorChallenge()
             return
         }
@@ -448,10 +448,7 @@ class AuthViewModel @Inject constructor(
                 // can run. (SRP itself needs the network, so this only trips on a drop
                 // between the handshake and the wipe.)
                 if (!isOnline() && syncRepository.hasUnsyncedChanges()) {
-                    _uiState.value = AuthUiState.Error(
-                        "You have unsynced notes on this device from another account. " +
-                            "Reconnect to the internet so they can sync before signing in.",
-                    )
+                    _uiState.value = AuthUiState.Error(UNSYNCED_OTHER_ACCOUNT)
                     return
                 }
                 // Tear down account A's server-side device row and local
@@ -485,10 +482,7 @@ class AuthViewModel @Inject constructor(
                     // departing account here (the incoming session was never persisted),
                     // so disarming by current user targets the right record.
                     disarmDeferredUnregisterForCurrentUser()
-                    _uiState.value = AuthUiState.Error(
-                        "Couldn't sync all your notes from the previous account before " +
-                            "switching. Reconnect and try again so nothing is lost.",
-                    )
+                    _uiState.value = AuthUiState.Error(SWITCH_SYNC_FAILED)
                     return
                 }
                 localDataWiper.wipeBlocking()
@@ -1114,6 +1108,22 @@ class AuthViewModel @Inject constructor(
 
         /** A sign-in that failed for a reason the person can't act on. */
         internal const val COULD_NOT_SIGN_IN = "Couldn't sign in. Please try again."
+
+        /** Either field left empty. */
+        internal const val ENTER_EMAIL_AND_PASSWORD = "Enter your email and password"
+
+        /** The code step came back after its sign-in attempt was gone. */
+        internal const val SIGN_IN_TIMED_OUT = "That sign-in attempt timed out. Enter your password again."
+
+        /** Another account's unsynced notes, and no network to send them before the switch. */
+        internal const val UNSYNCED_OTHER_ACCOUNT =
+            "You have unsynced notes on this device from another account. " +
+                "Reconnect to the internet so they can sync before signing in."
+
+        /** The previous account's notes could not all be sent before the switch. */
+        internal const val SWITCH_SYNC_FAILED =
+            "Couldn't sync all your notes from the previous account before " +
+                "switching. Reconnect and try again so nothing is lost."
 
         /** This app's existing line for a verification email that did not go out. */
         internal const val COULD_NOT_RESEND = "Couldn't resend verification email"

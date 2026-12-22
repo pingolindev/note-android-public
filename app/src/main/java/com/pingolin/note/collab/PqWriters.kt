@@ -19,13 +19,13 @@
 package com.pingolin.note.collab
 
 /**
- * Post-quantum writers: whether this build seals share content keys to recipients' X-Wing
- * keys beside the classical sealed boxes. Dev builds only, until writers are turned on for
- * the store builds. A seal only ever goes beside a classical box, so readers that do not
- * know seals are unaffected either way.
+ * Post-quantum writers: whether this build seals share content keys to
+ * recipients' X-Wing keys beside the classical sealed boxes. On in every
+ * build; tests swap in a stand-in. A seal only ever goes beside a classical
+ * box, so readers that do not know seals are unaffected either way.
  */
 object PqWriters {
-    var enabled: () -> Boolean = { com.pingolin.note.BuildConfig.ENVIRONMENT == "DEV" }
+    var enabled: () -> Boolean = { true }
 
     /** Readiness bit 32: every signature this client sends
      *  carries its ML-DSA half. */

@@ -16,7 +16,7 @@ its own licence.
 
 | Source | Covers | Produced by |
 |---|---|---|
-| `prodGmsRelease` runtime classpath | 155 JVM/Android dependencies | `com.jaredsburrows.license`, reading each POM's `<licenses>` block |
+| `prodGmsRelease` runtime classpath | 157 JVM/Android dependencies | `com.jaredsburrows.license`, reading each POM's `<licenses>` block |
 | `licenses/native-licenses.json` | 284 Rust crates | `licenses/collect-native-licenses.py` |
 | `licenses/supplement.json` | corrections, elections, embedded, vendored and proprietary components | maintained by hand |
 
@@ -65,10 +65,13 @@ but their code ships in the APK.
 |---|---|---|---|
 | SQLite | — | blessing | net.zetetic:sqlcipher-android (libsqlcipher.so) |
 | OpenSSL | 3.0.16 | Apache-2.0 | net.zetetic:sqlcipher-android (libsqlcipher.so) |
+| BoringSSL | — | Apache-2.0 | org.conscrypt:conscrypt-android (libconscrypt_jni.so) |
 
 **SQLite.** SQLCipher is a fork of SQLite. Its authors dedicated it to the public domain: 'The author disclaims copyright to this source code.'
 
 **OpenSSL.** SQLCipher links OpenSSL statically for its cryptographic primitives; the exact build is identified by the version banner inside the shipped binary ('OpenSSL 3.0.16 11 Feb 2025'). OpenSSL 3.x is Apache-2.0.
+
+**BoringSSL.** Conscrypt's native library is built from BoringSSL, Google's fork of OpenSSL, which does the TLS handshake and its key exchange for the app's own connections. BoringSSL is Apache-2.0.
 
 ## Components that are not open source
 
@@ -78,13 +81,14 @@ under their own terms, linked below.
 | Component | Terms |
 |---|---|
 | `com.google.android.gms` | [Android Software Development Kit License](https://developer.android.com/studio/terms) |
+| `com.google.android.play:age-signals` | [Play Age Signals API Terms of Service](https://developer.android.com/google/play/age-signals/overview) |
 | `com.google.android.play:core-common` | [Play Core Software Development Kit Terms of Service](https://developer.android.com/guide/playcore/license) |
 | `com.google.android.play:integrity` | [Play Integrity API Terms of Service](https://developer.android.com/google/play/integrity/overview#tos) |
 | `com.google.firebase:firebase-iid-interop` | [Android Software Development Kit License](https://developer.android.com/studio/terms) |
 | `com.google.firebase:firebase-measurement-connector` | [Android Software Development Kit License](https://developer.android.com/studio/terms) |
 | `com.google.mlkit` | [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms) |
 
-## JVM and Android dependencies (155)
+## JVM and Android dependencies (157)
 
 Resolved from the `prodGmsRelease` runtime classpath.
 
@@ -195,6 +199,7 @@ Resolved from the `prodGmsRelease` runtime classpath.
 | com.google.android.gms:play-services-stats | 17.0.2 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | com.google.android.gms:play-services-tasks | 18.4.0 | Android Software Development Kit License | Google Play services client libraries. Proprietary; redistributed under the Android SDK licence terms, not an OSS licence. |
 | [com.google.android.material:material](https://github.com/material-components/material-components-android) | 1.13.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
+| com.google.android.play:age-signals | 0.0.6 | Android Software Development Kit License | Proprietary Google component that reads the age range Google Play shares where a state law requires it (gms builds only). |
 | com.google.android.play:core-common | 2.0.4 | Play Core Software Development Kit Terms of Service | Proprietary Google component. |
 | com.google.android.play:integrity | 1.4.0 | Play Integrity API Terms of Service | Proprietary Google component used for device attestation. |
 | [com.google.code.findbugs:jsr305](http://findbugs.sourceforge.net/) | 3.0.2 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
@@ -232,6 +237,7 @@ Resolved from the `prodGmsRelease` runtime classpath.
 | [javax.inject:javax.inject](http://code.google.com/p/atinject/) | 1 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [net.java.dev.jna:jna](https://github.com/java-native-access/jna) | 5.18.1 | [Apache-2.0 (elected)](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [net.zetetic:sqlcipher-android](https://www.zetetic.net/sqlcipher) | 4.9.0 | [BSD-3-Clause](https://spdx.org/licenses/BSD-3-Clause.html) | The published POM carries a <licenses> entry with a URL but an EMPTY <name>, so automated tooling reports no licence for it. SQLCipher Community Edition is BSD-3-Clause, copyright ZETETIC LLC. It embeds SQLite, which its authors released into the public domain. |
+| [org.conscrypt:conscrypt-android](https://conscrypt.org/) | 2.10.0 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [org.jetbrains.kotlin:kotlin-bom](https://kotlinlang.org/) | 1.8.22 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [org.jetbrains.kotlin:kotlin-parcelize-runtime](https://kotlinlang.org/) | 2.3.10 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
 | [org.jetbrains.kotlin:kotlin-stdlib](https://kotlinlang.org/) | 2.3.21 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |  |
@@ -543,12 +549,12 @@ and `armeabi-v7a`.
 | Licence | Components |
 |---|---|
 | MIT OR Apache-2.0 | 146 |
-| Apache-2.0 | 142 |
+| Apache-2.0 | 143 |
 | MIT | 51 |
 | Apache-2.0 OR MIT | 32 |
 | Unicode-3.0 | 15 |
 | MPL-2.0 | 11 |
-| Android Software Development Kit License | 7 |
+| Android Software Development Kit License | 8 |
 | BSD-3-Clause | 6 |
 | Unlicense OR MIT | 4 |
 | Apache-2.0 OR ISC OR MIT | 3 |

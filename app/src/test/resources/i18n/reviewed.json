@@ -1,0 +1,471 @@
+{
+ "about": "Wordings that were checked and corrected, and must stay so. LocaleCoverageTest fails when one is undone: 'is' is the whole string, 'has' a part of it, and each 'absent' text a phrase that was replaced because it is always wrong in that language (never a word that is right in another sense, as 'crédito' is in 'tarjeta de crédito'), and must not come back. An entry changes only with the English it translates, or when the wording is corrected again.",
+ "fixes": [
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "본인만 Apple 계정 설정에서 취소할 수 있습니다."
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "premium_sheet_title",
+   "is": "Pingolin Note 프리미엄"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "premium_sheet_intro",
+   "is": "프리미엄은 아래 세 가지 제한을 없애 줍니다."
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_push_unifiedpush_subtitle",
+   "has": "ntfy 같은 알림 앱이 필요합니다."
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_select_distributor",
+   "is": "알림 앱 선택"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_select_distributor_title",
+   "is": "알림 앱 선택"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_select_distributor_app",
+   "is": "알림 앱 선택"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_no_distributor_selected",
+   "is": "선택한 알림 앱이 없습니다"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_no_distributor_apps",
+   "is": "설치된 UnifiedPush 알림 앱이 없습니다. ntfy 또는 다른 알림 앱을 설치하세요."
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_distributors_available",
+   "is": "사용 가능한 알림 앱 %d개"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_no_distributors",
+   "is": "설치된 UnifiedPush 알림 앱이 없습니다"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_push_waiting_distributor",
+   "is": "알림 앱을 기다리는 중…"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "device_push_up_waiting",
+   "is": "UnifiedPush · 알림 앱 대기 중"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_backup_pin_title",
+   "is": "백업 PIN 설정"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_backup_pin_message",
+   "has": "백업용 4자리 PIN이 필요합니다."
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "settings_backup_pin_set",
+   "is": "백업 PIN을 설정했습니다"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "먼저 Track에서 소유권을 인계하세요."
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "Los círculos que te pertenecen en Pingolin Track"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "primero traspasa su propiedad en Track"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "name": "delete_account_credit_title",
+   "is": "Aún tienes saldo"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "name": "delete_account_keep_credit",
+   "is": "Conservar mi saldo"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "name": "line_unspent_credit",
+   "has": "destruye el saldo que tiene"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "name": "premium_sheet_title",
+   "is": "Pingolin Noteプレミアム"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "name": "premium_sheet_intro",
+   "has": "プレミアムでは、"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "Pingolin Trackであなたがオーナーのサークルは、保持している位置履歴もすべて含めて、メンバー全員から削除されます。サークルを残すには、先にTrackでオーナー権限を譲渡してください。"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "Apple Accountの設定から行います。"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "store_age_confirm_parent_and_circles",
+   "has": "Ein Elternteil muss dieses Konto genehmigen."
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "store_age_confirm_parent",
+   "is": "Ein Elternteil muss dieses Konto genehmigen."
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "store_age_confirm_approval_stays",
+   "is": "Die Genehmigung deiner Eltern bleibt bestehen."
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "store_age_confirm_parent_and_circles",
+   "has": "Kreise, die du erstellt hast"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "auth_2fa_message",
+   "has": "Authentifizierungs-App"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "auth_2fa_passkey_only",
+   "has": "Authentifizierungs-App"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "settings_title",
+   "is": "Einstellungen"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "name": "scan_consent_message",
+   "has": "zu deinem Smartphone"
+  },
+  {
+   "lang": "zh",
+   "from": "review",
+   "name": "premium_sheet_title",
+   "is": "Pingolin Note 高级版"
+  },
+  {
+   "lang": "zh",
+   "from": "review",
+   "name": "premium_sheet_intro",
+   "is": "高级版会解除下面三项限制。"
+  },
+  {
+   "lang": "zh",
+   "from": "review",
+   "name": "store_age_confirm_parent_and_circles",
+   "has": "你将离开你的圈子"
+  },
+  {
+   "lang": "zh",
+   "from": "review",
+   "name": "delete_account_message",
+   "has": "请先在 Track 中移交其所有权"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "name": "app_lock_pin",
+   "is": "Protéger par NIP"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "name": "app_lock_pin_mismatch",
+   "is": "Les NIP ne correspondent pas"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "name": "settings_backup_pin_title",
+   "is": "Définir un NIP de secours"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "name": "pin_hint",
+   "is": "NIP"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "name": "premium_sheet_manage",
+   "is": "Gérez votre forfait sur pingolin.com"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "auth_verify_title",
+   "is": "Verifique seu e-mail"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "auth_resend_verification",
+   "is": "Reenviar o e-mail de verificação"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "line_could_not_resend",
+   "has": "e-mail de verificação"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "line_email_not_verified",
+   "has": "Verifique primeiro"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "line_two_step_ended",
+   "has": "Esse login terminou"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "app_lock_block_screenshots_description",
+   "has": "na tela de apps recentes"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "sign_out_message",
+   "has": "offline"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "name": "auth_2fa_title",
+   "is": "Connexion en deux étapes"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "name": "settings_title",
+   "is": "Configurações"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "name": "premium_feature_sharing_title",
+   "is": "Uso compartido ilimitado, cuadernos incluidos"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "name": "premium_feature_sharing_title",
+   "is": "共有無制限（ノートブックも含む）"
+  }
+ ],
+ "absent": [
+  {
+   "lang": "ko",
+   "from": "review",
+   "text": "Pingolin Note Premium"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "text": "Premium은"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "text": "배포자 앱"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "text": "UnifiedPush 배포자"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "text": "예비 PIN"
+  },
+  {
+   "lang": "ko",
+   "from": "review",
+   "text": "예비용 4자리 PIN"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "text": "Aún tienes crédito"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "text": "Conservar mi crédito"
+  },
+  {
+   "lang": "es",
+   "from": "review",
+   "text": "el crédito que tiene"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "text": "Pingolin Note Premium"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "text": "Premiumでは"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "text": "Appleアカウント"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "text": "Apple アカウント"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "text": "ログイン"
+  },
+  {
+   "lang": "ja",
+   "from": "review",
+   "text": "ログアウト"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "text": "deiner Authenticator-App"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "text": "eine Authenticator-App"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "text": "muss dieses Konto freigeben"
+  },
+  {
+   "lang": "de",
+   "from": "review",
+   "text": "Die Freigabe deiner Eltern"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "text": "code PIN"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "text": "Code PIN"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "text": "codes PIN"
+  },
+  {
+   "lang": "fr",
+   "from": "review",
+   "text": "Gérez votre abonnement sur pingolin.com"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "text": "Essa entrada expirou"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "text": "na troca de apps"
+  },
+  {
+   "lang": "pt",
+   "from": "review",
+   "text": "off-line"
+  },
+  {
+   "lang": "zh",
+   "from": "review",
+   "text": "Pingolin Note Premium"
+  },
+  {
+   "lang": "zh",
+   "from": "review",
+   "text": "Premium 会"
+  }
+ ]
+}

@@ -148,6 +148,16 @@ interface AuthApi {
     @POST("api/v1/auth/reauth/srp/step2")
     suspend fun reauthStep2(@Body request: SrpStep2Request): Response<ApiResponse<ReauthStep2Response>>
 
+    /** Move this account to a younger age group (store age checks),
+     *  with a reauth token from the password check above. */
+    @POST("api/v1/family/lower-age-group")
+    suspend fun lowerAgeGroup(@Body request: LowerAgeGroupRequest): Response<ApiResponse<MinorAnswer>>
+
+    /** A minor's store install id, kept by auth only to act on a parent's withdrawal through
+     *  the store (store age checks). */
+    @PUT("api/v1/family/store-install")
+    suspend fun storeInstall(@Body request: StoreInstallRequest): Response<ApiResponse<StoreInstallAnswer>>
+
     /** Delete the account (GDPR Article 17). Deletes the auth account and
      *  cascades into every app hanging off it, note AND track, so the
      *  confirmation UI has to say so before this is called.

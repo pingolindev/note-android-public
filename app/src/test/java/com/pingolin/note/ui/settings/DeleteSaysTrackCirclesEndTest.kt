@@ -30,15 +30,22 @@ class DeleteSaysTrackCirclesEndTest {
 
     @Test
     fun `the delete warning says owned Track circles end, after what Note loses and before the button`() {
-        val settings = File("src/main/java/com/pingolin/note/ui/settings/DeleteAccountFlow.kt").readText()
-        val warning = settings.substringAfter("private fun showDeleteAccountConfirmation()").substringBefore("\n    private fun ")
+        // The warning is one string (values/strings.xml delete_account_message); the dialog shows it before
+        // its Delete button.
+        val strings = File("src/main/res/values/strings.xml").readText()
+        val warning = strings.substringAfter("<string name=\"delete_account_message\">").substringBefore("</string>")
         val notes = warning.indexOf("All your notes, notebooks, attachments, shares and reminders will be permanently deleted.")
         val circles = warning.indexOf(
-            "\"\\n\\nCircles you own in Pingolin Track are deleted for everyone in them, along with all the \" +\n" +
-                "                    \"location history they hold. To keep a circle going, transfer its ownership in Track first.\" +"
+            "\\n\\nCircles you own in Pingolin Track are deleted for everyone in them, along with all the " +
+                "location history they hold. To keep a circle going, transfer its ownership in Track first.",
         )
         assertTrue("in the warning", circles > 0)
         assertTrue("after what Note loses", notes in 0 until circles)
-        assertTrue("before the button", circles < warning.indexOf(".setPositiveButton(\"Delete\")"))
+        val flow = File("src/main/java/com/pingolin/note/ui/settings/DeleteAccountFlow.kt").readText()
+            .substringAfter("private fun showDeleteAccountConfirmation()").substringBefore("\n    private fun ")
+        assertTrue(
+            "before the button",
+            flow.indexOf(".setMessage(R.string.delete_account_message)") in 0 until flow.indexOf(".setPositiveButton(R.string.delete)"),
+        )
     }
 }

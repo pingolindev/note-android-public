@@ -28,6 +28,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.pingolin.note.R
 import com.pingolin.note.data.local.dao.ItemDao
 import com.pingolin.note.data.local.entity.ItemEntity
+import com.pingolin.note.storeage.FileStoreAgeMarks
 import com.pingolin.note.util.SessionManager
 import io.mockk.every
 import io.mockk.mockk
@@ -37,6 +38,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,6 +70,12 @@ class WidgetSessionTest {
         prefs = context.getSharedPreferences("widget_session_test", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         WidgetPreferences.clearAll(context)
+    }
+
+    @After
+    fun tearDown() {
+        FileStoreAgeMarks.of(context).releaseChange()
+        FileStoreAgeMarks.of(context).releaseYounger()
     }
 
     private fun session(signedIn: Boolean, onSessionEnded: () -> Unit = {}) =
@@ -151,6 +159,53 @@ class WidgetSessionTest {
         assertEquals("Groceries body", text(views, R.id.widget_single_body))
     }
 
+    /**
+     * A store age check holding the app (the whole app is held): no
+     * widget reads or shows a note, the picker offers none, and each
+     * shows the app's name only (not "Sign in": the session is there).
+     */
+    @Test
+    fun `while a store age check holds the app, the widgets show its name only and read no note`() {
+        FileStoreAgeMarks.of(context).holdChange("privacy-1.1")
+        WidgetPreferences.saveNoteIdForWidget(context, 7, "n1")
+
+        val factory = NoteListRemoteViewsFactory(context, dao) { session(signedIn = true) }
+        factory.onDataSetChanged()
+        assertEquals(1, factory.count)
+        assertEquals(appName, text(factory.getViewAt(0), R.id.widget_item_title))
+        assertEquals("", text(factory.getViewAt(0), R.id.widget_item_body))
+
+        val single = SingleNoteWidgetProvider.buildViews(context, 7, session(signedIn = true)) { dao }
+        assertEquals(appName, text(single, R.id.widget_single_title))
+        assertEquals("", text(single, R.id.widget_single_body))
+        assertEquals(View.GONE, visibility(single, R.id.widget_single_pin))
+
+        assertNull(SingleNoteConfigActivity.notesToPick(session(signedIn = true), dao, held = true))
+        verify(exactly = 0) { dao.getRecentNotesSync(any()) }
+        verify(exactly = 0) { dao.getByIdSync(any()) }
+    }
+
+    @Test
+    fun `a younger-age hold is its account's only, and the list follows it at its next refresh`() {
+        val held = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        every { dao.getRecentNotesSync(10) } returns listOf(note("n1", "Groceries"))
+        val signedIn = session(signedIn = true).also { it.saveUserId(held) }
+        val factory = NoteListRemoteViewsFactory(context, dao) { signedIn }
+
+        FileStoreAgeMarks.of(context).holdYounger("9a0c7a18-5f4b-4d7e-8f0e-1c2b3d4e5f60")
+        factory.onDataSetChanged()
+        assertEquals("another account's hold", "Groceries", text(factory.getViewAt(0), R.id.widget_item_title))
+
+        FileStoreAgeMarks.of(context).holdYounger(held)
+        factory.onDataSetChanged()
+        assertEquals(appName, text(factory.getViewAt(0), R.id.widget_item_title))
+
+        FileStoreAgeMarks.of(context).releaseYounger()
+        factory.onDataSetChanged()
+        assertEquals("Groceries", text(factory.getViewAt(0), R.id.widget_item_title))
+        verify(exactly = 2) { dao.getRecentNotesSync(10) }
+    }
+
     @Test
     fun `the picker offers nothing and reads nothing while signed out`() {
         assertNull(SingleNoteConfigActivity.notesToPick(session(signedIn = false), dao))
@@ -190,7 +245,13 @@ class WidgetSessionTest {
                 "            return\n" +
                 "        }\n"
         ))
-        assertTrue(picker.contains("val notes = notesToPick(SessionManager(this@SingleNoteConfigActivity), itemDao) ?: return@launch"))
+        assertTrue("held, it stops before App Lock and before any read too", picker.contains(
+            "        if (com.pingolin.note.storeage.StoreAgeHolds.held(this, session.getUserId())) {\n" +
+                "            toolbar.title = getString(R.string.app_name)\n" +
+                "            return\n" +
+                "        }\n"
+        ))
+        assertTrue(picker.contains("val notes = notesToPick(session, itemDao, held) ?: return@launch"))
         assertFalse("no read but through notesToPick", picker.contains("val notes = itemDao.getRecentNotesSync"))
     }
 }

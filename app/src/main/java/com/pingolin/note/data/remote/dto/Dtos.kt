@@ -189,6 +189,9 @@ data class RegisterFcmRequest(
     /** Required when pushType = "unifiedpush". Distributor's endpoint
      *  URL that the dispatcher POSTs to. */
     @SerializedName("push_endpoint") val pushEndpoint: String? = null,
+    /** A minor's device is in Vermont; null: nothing said (an
+     *  adult's app). See MinorPushes.registrationVermont. */
+    val vermont: Boolean? = null,
 )
 
 /** Body of `POST /auth/logout`. Null is omitted, and the server then goes by
@@ -230,6 +233,10 @@ data class NotificationPreferencesDto(
     @SerializedName("email_enabled") val emailEnabled: Boolean? = null,
     @SerializedName("reminders_email") val remindersEmail: Boolean? = null,
     @SerializedName("shared_notes_email") val sharedNotesEmail: Boolean? = null,
+    /** The kinds a minor whose device is in Vermont turned on. */
+    @SerializedName("minor_pushes_on") val minorPushesOn: List<String>? = null,
+    /** Any of the account's push registrations is marked in Vermont (read only). */
+    val vermont: Boolean? = null,
 )
 
 data class AcquireLockRequest(
@@ -746,6 +753,9 @@ data class UserResponse(
     /** What every active session of this account reads (post-quantum readiness): bit 2 of
      *  `note` = Note vault key v2 (VaultV2Writes). Null from a server from before it. */
     @SerializedName("pq_reads") val pqReads: PqReadsResponse? = null,
+    /** The account's age group and parent approval: null for an adult, or
+     *  from a server from before age groups. Read by the store age check. */
+    val minor: MinorDto? = null,
 ) {
     val isPremium: Boolean
         get() = subscriptions?.any { it.status == "active" || it.status == "trialing" } == true
@@ -776,6 +786,49 @@ data class EncryptedBlobRequest(
  *  that the unauthenticated AuthActivity needs. */
 data class AuthConfigResponse(
     @SerializedName("turnstileSiteKey") val turnstileSiteKey: String?,
+    /** The significant changes a parent approves where a store requires it;
+     *  absent from a server from before them. */
+    @SerializedName("significantChanges") val significantChanges: List<SignificantChangeDto>? = null,
+)
+
+/** One of `/api/config`'s `significantChanges`: `effectiveAt` is RFC 3339. */
+data class SignificantChangeDto(
+    val id: String? = null,
+    @SerializedName("effectiveAt") val effectiveAt: String? = null,
+)
+
+/** `/auth/me` `minor`: the account's age group and whether a parent approved it. */
+data class MinorDto(
+    @SerializedName("age_group") val ageGroup: String? = null,
+    val state: String? = null,
+    /** The approval in force covers keeping this install's store id: the app
+     *  sends it. */
+    @SerializedName("store_install_wanted") val storeInstallWanted: Boolean? = null,
+) {
+    companion object {
+        const val STATE_AWAITING_PARENT = "awaiting_parent"
+    }
+}
+
+/** POST /api/v1/family/lower-age-group: the account moves to a younger group, after the password check. */
+data class LowerAgeGroupRequest(
+    @SerializedName("age_group") val ageGroup: String,
+    @SerializedName("reauth_token") val reauthToken: String,
+)
+
+/** lower-age-group's answer: the account's `minor` now. */
+data class MinorAnswer(val minor: MinorDto? = null)
+
+/** PUT /api/v1/family/store-install, Google's form: a minor's store install id. */
+data class StoreInstallRequest(
+    val platform: String,
+    @SerializedName("install_id") val installId: String,
+)
+
+/** store-install's answer: `kept`, else a `reason` (`parent_notice_pending`, `not_a_minor`). */
+data class StoreInstallAnswer(
+    val kept: Boolean? = null,
+    val reason: String? = null,
 )
 
 /** Request-side companion to [KdfParamsResponse], used by

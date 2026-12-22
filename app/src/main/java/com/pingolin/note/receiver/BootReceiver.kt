@@ -42,6 +42,7 @@ class BootReceiver : BroadcastReceiver() {
     interface Deps {
         fun reminderScheduler(): ReminderScheduler
         fun itemDao(): com.pingolin.note.data.local.dao.ItemDao
+        fun sessionManager(): com.pingolin.note.util.SessionManager
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -56,20 +57,38 @@ class BootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // Hilt singleton via the EntryPoint above,
-                // not a database opened here: a direct open
-                // pays the full SQLCipher KDF inside the
-                // BOOT_COMPLETED window, and closing it
-                // afterwards would be wrong (Room's close is
-                // one-way; it kills Flow invalidation for
-                // the process). Constructor injection is
-                // unavailable in a receiver;
-                // EntryPointAccessors is not.
-                EntryPointAccessors.fromApplication(context.applicationContext, Deps::class.java)
-                    .itemDao()
-                    .getAllActiveNotes()
-                    .filter { it.isPinned }
-                    .forEach { PinnedNoteService.pinNote(context, it) }
+                val deps = EntryPointAccessors.fromApplication(context.applicationContext, Deps::class.java)
+                // A store age check holds the app: nothing of it is put back in the
+                // shade (the hold's screen shows at the next open).
+                val session = deps.sessionManager()
+                val user = session.takeIf { it.isLoggedIn() }?.getUserId()
+                // A minor whose device is in Vermont: a re-post outside active use
+                // waits for 06:01 or the next app open when it falls at
+                // night. The pinned note itself stays.
+                val vermontNight = user != null && com.pingolin.note.minorpush.VermontRule.repost(
+                    com.pingolin.note.minorpush.MinorPushes.vermontMinor(session), com.pingolin.note.minorpush.MinorPushes.clock(),
+                ) == com.pingolin.note.minorpush.VermontRule.Verdict.HOLD
+                // Alarms don't survive a reboot: 06:01 again for anything held before it.
+                if (com.pingolin.note.minorpush.MinorPushes.anythingHeld(session)) {
+                    com.pingolin.note.minorpush.MinorPushes.scheduleRelease(context)
+                }
+                if (vermontNight) {
+                    com.pingolin.note.minorpush.MinorPushes.holdPinned(context, session)
+                } else if (!com.pingolin.note.storeage.StoreAgeHolds.held(context, user)) {
+                    // Hilt singleton via the EntryPoint above,
+                    // not a database opened here: a direct open
+                    // pays the full SQLCipher KDF inside the
+                    // BOOT_COMPLETED window, and closing it
+                    // afterwards would be wrong (Room's close is
+                    // one-way; it kills Flow invalidation for
+                    // the process). Constructor injection is
+                    // unavailable in a receiver;
+                    // EntryPointAccessors is not.
+                    deps.itemDao()
+                        .getAllActiveNotes()
+                        .filter { it.isPinned }
+                        .forEach { PinnedNoteService.pinNote(context, it) }
+                }
             } catch (e: Exception) {
                 android.util.Log.w("BootReceiver", "Pinned-note restore failed", e)
             }

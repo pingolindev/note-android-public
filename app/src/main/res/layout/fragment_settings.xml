@@ -10,7 +10,7 @@
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
         android:background="?colorSurface"
-        app:title="Settings"
+        app:title="@string/settings_title"
         app:navigationIcon="@drawable/ic_back" />
 
     <ScrollView
@@ -32,7 +32,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:text="Notifications"
+            android:text="@string/settings_section_notifications"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             android:textColor="?colorPrimary" />
 
@@ -67,7 +67,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Notification detail"
+                            android:text="@string/settings_notification_detail"
                             android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                         <TextView
@@ -75,7 +75,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Titles and content"
+                            android:text="@string/settings_notif_detail_full"
                             android:textAppearance="?attr/textAppearanceBodySmall"
                             android:textColor="?colorOnSurfaceVariant" />
 
@@ -93,7 +93,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:text="Push delivery"
+            android:text="@string/settings_push_delivery"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             android:textColor="?colorPrimary" />
 
@@ -115,7 +115,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Primary delivery"
+                    android:text="@string/settings_primary_delivery"
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                 <com.google.android.material.chip.ChipGroup
@@ -131,14 +131,14 @@
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Google (FCM)" />
+                        android:text="@string/settings_push_fcm_chip" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipPushUnifiedPush"
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="UnifiedPush" />
+                        android:text="@string/settings_push_unifiedpush" />
 
                 </com.google.android.material.chip.ChipGroup>
 
@@ -148,7 +148,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:maxLines="3"
-                    android:text="Battery efficient. Requires Google Play Services."
+                    android:text="@string/settings_push_fcm_subtitle"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?colorOnSurfaceVariant" />
 
@@ -164,7 +164,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Select distributor"
+                        android:text="@string/settings_select_distributor"
                         android:textAppearance="?attr/textAppearanceBodyMedium"
                         android:textColor="?colorOnSurfaceVariant" />
 
@@ -174,14 +174,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Select distributor app" />
+                        android:text="@string/settings_select_distributor_app" />
 
                     <TextView
                         android:id="@+id/tvDistributorStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="No distributor selected"
+                        android:text="@string/settings_no_distributor_selected"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="?colorOnSurfaceVariant" />
 
@@ -194,7 +194,7 @@
                     android:layout_marginTop="12dp"
                     android:drawablePadding="4dp"
                     android:maxLines="3"
-                    android:text="Status: Not configured"
+                    android:text="@string/settings_push_status_none"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?colorOnSurfaceVariant" />
 
@@ -208,7 +208,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:text="Security"
+            android:text="@string/settings_section_security"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             android:textColor="?colorPrimary" />
 
@@ -344,7 +344,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Auto-lock timeout"
+                                android:text="@string/settings_auto_lock"
                                 android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                             <TextView
@@ -352,7 +352,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Immediately"
+                                android:text="@string/settings_auto_lock_immediately"
                                 android:textAppearance="?attr/textAppearanceBodySmall"
                                 android:textColor="?colorOnSurfaceVariant" />
 
@@ -415,7 +415,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:text="Diagnostics"
+            android:text="@string/settings_section_diagnostics"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             android:textColor="?colorPrimary" />
 
@@ -446,7 +446,7 @@
                         android:layout_width="24dp"
                         android:layout_height="24dp"
                         android:layout_marginEnd="16dp"
-                        android:contentDescription="Crash logs"
+                        android:contentDescription="@string/settings_crash_logs_description"
                         android:src="@drawable/ic_bug"
                         app:tint="?colorOnSurface" />
 
@@ -459,14 +459,14 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Crash Logs"
+                            android:text="@string/settings_crash_logs"
                             android:textAppearance="?attr/textAppearanceBodyLarge" />
 
                         <TextView
                             android:id="@+id/tvCrashLogCount"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="No crash logs"
+                            android:text="@string/settings_no_crash_logs"
                             android:textAppearance="?attr/textAppearanceBodySmall"
                             android:textColor="?colorOnSurfaceVariant" />
 
@@ -552,7 +552,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Logout"
+            android:text="@string/settings_logout"
             style="@style/Widget.Material3.Button.OutlinedButton"
             app:icon="@drawable/ic_logout"
             app:iconGravity="textStart" />

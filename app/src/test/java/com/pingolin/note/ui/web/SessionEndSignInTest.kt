@@ -58,7 +58,7 @@ class SessionEndSignInTest {
         assertTrue("registered in onCreate, before the cold open", watch < coldOpen)
         assertTrue(activity.contains("if (isFinishing || isDestroyed || !signInOnce.leave()) return"))
         // The page's sign-out claims the sign-in before its logout clears the session.
-        val claim = activity.indexOf("val first = signInOnce.leave()\n                            logoutOrchestrator.get().logout()\n                            if (first) {")
+        val claim = activity.indexOf("val first = signInOnce.leave()\n                logoutOrchestrator.get().logout()\n                if (first) {")
         assertTrue(claim > 0)
         assertEquals("one sign-in guard, used by both ways out", 2, Regex("""signInOnce\.leave\(\)""").findAll(activity).count())
     }

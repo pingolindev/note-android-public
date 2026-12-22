@@ -365,6 +365,7 @@ class CompromisedKeyTrustTest {
         val trust = plainTrust()
         val api = com.pingolin.note.di.AppModule.provideOkHttpClient(
             mockk(relaxed = true), mockk(relaxed = true), CircuitBreakerInterceptor(), RateLimitInterceptor(), okhttp3.ConnectionPool(), emptySet(), trust,
+            mockk(relaxed = true),
         )
         assertSame(trust, api.x509TrustManager)
 
@@ -373,7 +374,7 @@ class CompromisedKeyTrustTest {
         assertTrue(prefetch.contains("(this as? HttpsURLConnection)?.sslSocketFactory = tls"))
         assertEquals(1, Regex("""openConnection\(\)""").findAll(prefetch).count())
         val app = File(main, "NoteApplication.kt").readText()
-        assertTrue(app.contains("AuthMePrefetch.start(BuildConfig.NOTE_API_BASE_URL, token, \"PingolinNoteShell\", compromisedKeyTrust.socketFactory())"))
+        assertTrue(app.contains("AuthMePrefetch.start(BuildConfig.NOTE_API_BASE_URL, token, \"PingolinNoteShell\", compromisedKeyTrust.socketFactory(), com.pingolin.note.util.ScreenLanguage.tag(this))"))
         // No other connection of its own anywhere in the app.
         val opened = listOf("main", "gms", "libre").map { File("src/$it/java") }.filter { it.isDirectory }
             .flatMap { it.walkTopDown().filter { f -> f.extension == "kt" }.toList() }

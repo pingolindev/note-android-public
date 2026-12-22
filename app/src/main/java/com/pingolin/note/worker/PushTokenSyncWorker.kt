@@ -117,6 +117,8 @@ class PushTokenSyncWorker @AssistedInject constructor(
             return Result.success()
         }
 
+        // A minor's app says whether the device is in Vermont with every registration.
+        val vermont = com.pingolin.note.minorpush.MinorPushes.registrationVermont(sessionManager)
         return try {
             val response = noteApi.registerFcmDevice(
                 RegisterFcmRequest(
@@ -131,10 +133,12 @@ class PushTokenSyncWorker @AssistedInject constructor(
                     }.getOrNull(),
                     pushType = pushType,
                     pushEndpoint = endpoint,
+                    vermont = vermont,
                 ),
             )
             if (response.isSuccessful) {
                 sessionManager.setPushTokenSynced(true)
+                com.pingolin.note.minorpush.MinorPushes.registered(sessionManager, vermont)
                 Log.i(TAG, "Push registration synced ($pushType)")
                 Result.success()
             } else {

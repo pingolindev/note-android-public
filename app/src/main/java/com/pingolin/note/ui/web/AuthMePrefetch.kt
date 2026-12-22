@@ -131,18 +131,18 @@ object AuthMePrefetch {
      * One-shot per process; cheap, and a wasted one costs less than the round
      * trip it removes.
      */
-    fun start(baseUrl: String, accessToken: String, userAgent: String, tls: SSLSocketFactory) {
+    fun start(baseUrl: String, accessToken: String, userAgent: String, tls: SSLSocketFactory, language: String) {
         if (accessToken.isBlank()) return
         if (!started.compareAndSet(false, true)) return
         val url = urlFor(baseUrl)
         target = url
-        Thread({ run(url, accessToken, userAgent, tls) }, "authme-prefetch").apply {
+        Thread({ run(url, accessToken, userAgent, tls, language) }, "authme-prefetch").apply {
             isDaemon = true
             start()
         }
     }
 
-    private fun run(url: String, accessToken: String, userAgent: String, tls: SSLSocketFactory) {
+    private fun run(url: String, accessToken: String, userAgent: String, tls: SSLSocketFactory, language: String) {
         var outcome: Fetched? = null
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -154,6 +154,9 @@ object AuthMePrefetch {
                 // What `fetch()` sends. Vary is origin-only, so this cannot
                 // change the bytes, matching the browser is free, so do it.
                 setRequestProperty("Accept", "*/*")
+                // Pingolin-Language, the language the app's screens show, as on
+                // every call the app makes to its own hosts (ScreenLanguage).
+                setRequestProperty(com.pingolin.note.util.ScreenLanguage.HEADER, language)
                 // The cookie WebAppActivity.seedSessionCookies plants for the
                 // WebView, so both callers authenticate identically. The
                 // refresh_token cookie is Path=/api/v1/auth/refresh and is not

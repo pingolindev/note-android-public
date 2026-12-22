@@ -144,7 +144,7 @@ class WebAppSaveChannel(context: Context) {
             // One message, unanswered: nothing tells the page, so say it here.
             runCatching { saveWhole(obj) }.onFailure {
                 Log.w(TAG, "shell save failed", it)
-                toast("Couldn't save the file")
+                toast(appContext.getString(com.pingolin.note.R.string.save_failed))
             }
             return
         }
@@ -176,7 +176,7 @@ class WebAppSaveChannel(context: Context) {
                 // The page says a failure in the note; the shell says the save.
                 if (ok && done != null) {
                     Log.w(TAG, "saved ${done.filename} (${done.size} B) to Downloads")
-                    toast("Saved ${done.filename} to Downloads")
+                    toast(appContext.getString(com.pingolin.note.R.string.save_done, done.filename))
                 } else {
                     Log.w(TAG, "save in parts: not saved")
                 }
@@ -252,7 +252,7 @@ class WebAppSaveChannel(context: Context) {
         val bytes = Base64.decode(obj.getString("dataBase64"), Base64.DEFAULT)
         writeToDownloads(filename, mime, bytes.size.toLong()) { it.write(bytes) }
         Log.w(TAG, "saved $filename (${bytes.size} B) to Downloads")
-        toast("Saved $filename to Downloads")
+        toast(appContext.getString(com.pingolin.note.R.string.save_done, filename))
     }
 
     /** Write a file into Downloads; [write] fills it. Throws when it could not. */

@@ -116,6 +116,25 @@ class NoteFirebaseMessagingServiceRoutingTest {
         assertEquals(emptyList<Pair<String?, String?>>(), postedWithin(300))
     }
 
+    /** A card given to this person on a board: the app's words, and a tap opens the note `refId` names. */
+    @Test
+    fun `the dispatcher's board_card payload posts the board notice, which opens the note`() {
+        service.onMessageReceived(dispatched("board_card"))
+        assertEquals(listOf("A card was assigned to you" to "Tap to open the board"), postedWithin(3_000))
+        val posted = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single()
+        assertEquals(
+            "3f2c8f4e-9a51-4b8e-8d2a-6c1e0b7d5a90",
+            shadowOf(posted.contentIntent).savedIntent.getStringExtra(com.pingolin.note.ui.MainActivity.EXTRA_OPEN_NOTE_ID),
+        )
+    }
+
+    @Test
+    fun `the Shared notes switch gates a board card too`() {
+        every { sessionManager.areShareNotificationsEnabled() } returns false
+        service.onMessageReceived(dispatched("board_card"))
+        assertEquals(emptyList<Pair<String?, String?>>(), postedWithin(300))
+    }
+
     @Test
     fun `the Shared notes switch gates a notebook share too`() {
         every { sessionManager.areShareNotificationsEnabled() } returns false

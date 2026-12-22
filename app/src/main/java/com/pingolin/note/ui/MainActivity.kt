@@ -55,16 +55,18 @@ import kotlinx.coroutines.withContext
 /**
  * The app's entry router, not its home. The web app's list (WebAppActivity
  * at the origin root) is the home screen; this activity exists for exactly
- * four jobs:
+ * five jobs:
  *
  *  1. the session gate (bounce to [AuthActivity] when logged out),
  *  2. the app-lock prompt (PIN / biometric, drawn natively),
  *  3. hosting the native settings screen (app lock, screenshots, theme,
- *     push mode, the controls that cannot live inside the page), reached
- *     via the pingolin-settings scheme, and
+ *     push mode: the controls that cannot live inside the page), reached
+ *     via the pingolin-settings scheme,
  *  4. the intent fan-out the OS aims here: share sheet, widget taps,
  *     notification deep links, each stashed and converted into one
- *     WebAppActivity launch by [routeToWeb].
+ *     WebAppActivity launch by [routeToWeb], and
+ *  5. the store age check due at a launch or a sign-in, before the notes
+ *     open (com.pingolin.note.storeage).
  *
  * A plain launch forwards before paying for any UI setup.
  */
@@ -93,6 +95,15 @@ class MainActivity : AppCompatActivity() {
 
     @Inject
     lateinit var pendingShareStore: com.pingolin.note.util.PendingShareStore
+
+    @Inject
+    lateinit var storeAgeCheck: com.pingolin.note.storeage.StoreAgeCheck
+
+    @Inject
+    lateinit var vermontCheck: com.pingolin.note.minorpush.VermontCheck
+
+    /** A store age check is being waited for before the notes open ([routeToWeb]). */
+    private var waitingForStoreAge = false
 
     private var isLocked = false
     private var openNativeSettings = false
@@ -167,6 +178,13 @@ class MainActivity : AppCompatActivity() {
             return uris.filter { it.scheme == "content" && !it.authority.orEmpty().startsWith(ownPackage) }.distinct()
         }
 
+        /**
+         * How long the router waits for a store age check due at a launch or a
+         * sign-in before the notes open anyway; a longer check goes on, and its
+         * screen replaces the notes when it ends.
+         */
+        private const val STORE_AGE_WAIT_MS = 4_000L
+
         /** App-lock PIN brute-force throttle. */
         private const val MAX_PIN_ATTEMPTS = 5
         private const val PIN_LOCKOUT_DURATION_MS = 30_000L
@@ -192,7 +210,7 @@ class MainActivity : AppCompatActivity() {
             val type = intent?.type
             lifecycleScope.launch {
                 val batch = withContext(Dispatchers.IO) { keepShared(shared, type) }
-                if (batch == null) Toast.makeText(this@MainActivity, "Couldn't add the shared files", Toast.LENGTH_SHORT).show()
+                if (batch == null) Toast.makeText(this@MainActivity, getString(R.string.share_in_failed), Toast.LENGTH_SHORT).show()
                 carryOn(savedInstanceState, batch)
             }
             return
@@ -218,6 +236,20 @@ class MainActivity : AppCompatActivity() {
         // tokens go, the sign-in screen shows, and the next sign-in
         // counts that id as another account's.
         if (sessionManager.savedAccountIdInvalid()) sessionManager.clearAuthOnly()
+
+        // A parent hasn't approved the latest change (store age checks): its
+        // screen even signed out, as the consent is the Google account's. A
+        // share waits for the launch after it. Signed in, the app lock comes
+        // first and routeToWeb shows it (holds()): checked here too, the
+        // hold screen would send the lock prompt back here, and round again.
+        if (!sessionManager.isLoggedIn() && storeAgeCheck.changeHeld()) {
+            if (incomingDraft != null || sharedBatch != null) {
+                pendingShareStore.save(incomingDraft?.first.orEmpty(), incomingDraft?.second.orEmpty(), sharedBatch)
+            }
+            startActivity(com.pingolin.note.storeage.StoreAgeActivity.intent(this))
+            finish()
+            return
+        }
 
         if (!sessionManager.isLoggedIn()) {
             // Hold it across the sign-in rather than losing it. Persistent,
@@ -251,6 +283,13 @@ class MainActivity : AppCompatActivity() {
         openNativeSettings = openLicenses || intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true
         settingsSection = intent?.getStringExtra(EXTRA_SETTINGS_SECTION)
 
+        // A store age check holds the app: its screen, not the settings. Behind
+        // the app lock, unlockApp asks the same once the lock is passed.
+        if (openNativeSettings && !sessionManager.requiresAppLockAuth() && storeAgeCheck.holds()) {
+            toStoreAge()
+            return
+        }
+
         // The common case: no lock pending, no settings request, forward to
         // the web home without inflating anything. Push registration is
         // app-scoped (PushRegistrar) and the launch-time sync triggers live
@@ -274,6 +313,7 @@ class MainActivity : AppCompatActivity() {
         setupNavigation()
         maybeRequestNotificationPermission()
         observeSession()
+        observeStoreAgeHold()
 
         if (sessionManager.requiresAppLockAuth()) {
             isLocked = true
@@ -308,6 +348,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * Settings open when a store age check begins holding the app (a check at
+     * a return to the foreground): its screen in their place. Not while the
+     * app lock is up: unlockApp sees the hold once the lock is passed.
+     */
+    private fun observeStoreAgeHold() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                storeAgeCheck.hold.collect { if (it != null && !isLocked) toStoreAge() }
+            }
+        }
+    }
+
+    /**
      * Ask for POST_NOTIFICATIONS on Android 13+ if we haven't already. On older
      * Android versions the permission is implicit, go straight to registering
      * the push token. Re-registration on every launch is cheap (the server
@@ -322,7 +375,15 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 ensureFcmRegistered()
             } else {
-                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                // Not for a minor whose device is in Vermont: only once a kind is
+                // turned on.
+                lifecycleScope.launch {
+                    if (vermontCheck.mayAskPermission() && !isFinishing) {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        ensureFcmRegistered()
+                    }
+                }
             }
         } else {
             ensureFcmRegistered()
@@ -431,10 +492,10 @@ class MainActivity : AppCompatActivity() {
             })
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Pingolin Note")
-            .setSubtitle("Verify your identity to continue")
+            .setTitle(getString(R.string.app_lock_unlock_title))
+            .setSubtitle(getString(R.string.app_lock_unlock_subtitle))
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Use PIN")
+            .setNegativeButtonText(getString(R.string.app_lock_use_pin))
             .build()
 
         prompt.authenticate(promptInfo, cryptoObject)
@@ -473,7 +534,7 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     finishAffinity()
                 } else {
-                    Toast.makeText(this@MainActivity, "Authentication error: $errString", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, getString(R.string.app_lock_auth_error, errString), Toast.LENGTH_SHORT).show()
                     finishAffinity()
                 }
             }
@@ -485,8 +546,8 @@ class MainActivity : AppCompatActivity() {
 
         val prompt = BiometricPrompt(this, executor, callback)
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Pingolin Note")
-            .setSubtitle("Authenticate to access your notes")
+            .setTitle(getString(R.string.app_lock_unlock_title))
+            .setSubtitle(getString(R.string.app_lock_unlock_subtitle_device))
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -510,7 +571,7 @@ class MainActivity : AppCompatActivity() {
             val remainingSeconds = ((lockoutUntil - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
             Toast.makeText(
                 this,
-                "Too many failed attempts. Try again in $remainingSeconds seconds.",
+                resources.getQuantityString(R.plurals.app_lock_wait_seconds, remainingSeconds.toInt(), remainingSeconds.toInt()),
                 Toast.LENGTH_LONG,
             ).show()
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -527,13 +588,13 @@ class MainActivity : AppCompatActivity() {
         val pinInput = dialogView.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.etPinInput)
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Enter PIN")
+            .setTitle(R.string.app_lock_enter_pin)
             .setView(dialogView)
             .setCancelable(false)
             // Click handled in the OnShowListener so the dialog doesn't auto-dismiss
             // while the async PBKDF2 verify runs.
-            .setPositiveButton("Unlock", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.app_lock_unlock, null)
+            .setNegativeButton(R.string.cancel) { _, _ ->
                 sessionManager.setForceAuthOnNextLaunch(true)
                 finishAffinity()
             }
@@ -576,14 +637,14 @@ class MainActivity : AppCompatActivity() {
                         sessionManager.setPinLockoutUntil(System.currentTimeMillis() + PIN_LOCKOUT_DURATION_MS)
                         Toast.makeText(
                             this@MainActivity,
-                            "Too many failed attempts. Locked for 30 seconds.",
+                            getString(R.string.app_lock_locked_30),
                             Toast.LENGTH_LONG,
                         ).show()
                     } else {
                         val remaining = MAX_PIN_ATTEMPTS - newFailedCount
                         Toast.makeText(
                             this@MainActivity,
-                            "Incorrect PIN. $remaining attempt${if (remaining != 1) "s" else ""} remaining.",
+                            resources.getQuantityString(R.plurals.app_lock_incorrect_pin, remaining, remaining),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -602,6 +663,10 @@ class MainActivity : AppCompatActivity() {
         sessionManager.clearBackgroundTime()
         if (!openNativeSettings) {
             routeToWeb()
+            return
+        }
+        if (storeAgeCheck.holds()) {
+            toStoreAge()
             return
         }
         binding.navHostFragment.visibility = android.view.View.VISIBLE
@@ -634,10 +699,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The store age check before the notes. A hold found in this
+     * process shows its screen in place of the notes. A check due now
+     * (the first launch, a sign-in, a year since the last ask) is run
+     * from here and waited for, up to [STORE_AGE_WAIT_MS], so the notes
+     * don't show before it. Otherwise straight on to the web home.
+     */
+    private fun routeToWeb() {
+        if (storeAgeCheck.holds()) {
+            toStoreAge()
+            return
+        }
+        if (storeAgeCheck.dueAtEntry()) {
+            if (waitingForStoreAge) return
+            waitingForStoreAge = true
+            lifecycleScope.launch {
+                storeAgeCheck.checkFrom(this@MainActivity, STORE_AGE_WAIT_MS)
+                waitingForStoreAge = false
+                if (isFinishing || isDestroyed) return@launch
+                if (storeAgeCheck.holds()) toStoreAge() else forwardToWeb()
+            }
+            return
+        }
+        forwardToWeb()
+    }
+
+    /**
+     * In place of the app: the task's only screen. Text or files shared into
+     * the app are held (PendingShareStore) for the launch after it, as across a
+     * sign-in.
+     */
+    private fun toStoreAge() {
+        if (isFinishing || isDestroyed) return
+        val draft = pendingShareDraft
+        val batch = pendingShareBatch
+        if (draft != null || batch != null) {
+            pendingShareStore.save(draft?.first.orEmpty(), draft?.second.orEmpty(), batch)
+            pendingShareDraft = null
+            pendingShareBatch = null
+        }
+        startActivity(com.pingolin.note.storeage.StoreAgeActivity.intent(this))
+        finish()
+    }
+
     /** Consume the stashed routing intents into one web-app launch and
      *  finish. The task root becomes WebAppActivity, whose home-mode back
      *  walks the page to the grid instead of leaving the app. */
-    private fun routeToWeb() {
+    private fun forwardToWeb() {
         val draft = pendingShareDraft
         val batch = pendingShareBatch
         val newType = pendingNewNoteType
@@ -712,7 +821,7 @@ class MainActivity : AppCompatActivity() {
             val type = intent.type
             lifecycleScope.launch {
                 val batch = withContext(Dispatchers.IO) { keepShared(shared, type) }
-                if (batch == null) Toast.makeText(this@MainActivity, "Couldn't add the shared files", Toast.LENGTH_SHORT).show()
+                if (batch == null) Toast.makeText(this@MainActivity, getString(R.string.share_in_failed), Toast.LENGTH_SHORT).show()
                 pendingShareBatch = batch ?: pendingShareBatch
                 takeNewIntent(intent)
             }

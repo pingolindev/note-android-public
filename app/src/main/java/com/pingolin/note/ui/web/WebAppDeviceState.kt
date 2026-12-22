@@ -112,26 +112,79 @@ object WebAppDeviceState {
          * scanner (the build without Google Play services, or Play services missing), which shows no row.
          */
         val scanner: Boolean? = null,
+        /**
+         * Whether this phone is in Vermont, for a minor's account: the shell's own answer from
+         * the region Worker. The page prefers it over the server's `vermont`, which marks only
+         * devices that registered for push. Null, and absent from the snapshot, for anyone else.
+         */
+        val vermont: Boolean? = null,
+        /** The rows' words, in the app's language ([Words.of]); English by default, as the tests read them. */
+        val words: Words = Words(),
+        /**
+         * The language the app's own screens are in, as a language tag (each values folder's ui_language: "en",
+         * "fr", "pt", "zh-Hans"...). The page shows the same language (note/ui lib/i18n/language.ts), so a screen
+         * never mixes the app's words with the page's.
+         */
+        val language: String = "en",
+        /**
+         * The phone's region, a country code ("CA"), from the phone's own language settings
+         * ([com.pingolin.note.util.DeviceRegion]). The page names the helpline of that country on its report
+         * screen, and goes by the browser's languages when there is none: null, and absent from the snapshot.
+         */
+        val region: String? = null,
     )
 
-    fun from(session: SessionManager, scanner: Boolean? = null) = Device(
+    /** The words of the Device rows and their values: the panel shows them as they are given. */
+    data class Words(
+        val security: String = "Security",
+        val push: String = "Push delivery",
+        val pushWaiting: String = "UnifiedPush · waiting for distributor",
+        val pushNone: String = "Not registered",
+        val scanner: String = "Google's scanner",
+        val scannerAllowed: String = "Allowed",
+        val scannerNotAllowed: String = "Not allowed",
+        val about: String = "About",
+        val diagnostics: String = "Diagnostics",
+        val deleteAccount: String = "Delete account",
+    ) {
+        companion object {
+            fun of(context: android.content.Context) = Words(
+                security = context.getString(com.pingolin.note.R.string.device_row_security),
+                push = context.getString(com.pingolin.note.R.string.device_row_push),
+                pushWaiting = context.getString(com.pingolin.note.R.string.device_push_up_waiting),
+                pushNone = context.getString(com.pingolin.note.R.string.device_push_none),
+                scanner = context.getString(com.pingolin.note.R.string.device_row_scanner),
+                scannerAllowed = context.getString(com.pingolin.note.R.string.device_scanner_allowed),
+                scannerNotAllowed = context.getString(com.pingolin.note.R.string.device_scanner_not_allowed),
+                about = context.getString(com.pingolin.note.R.string.device_row_about),
+                diagnostics = context.getString(com.pingolin.note.R.string.device_row_diagnostics),
+                deleteAccount = context.getString(com.pingolin.note.R.string.device_row_delete_account),
+            )
+        }
+    }
+
+    fun from(context: android.content.Context, session: SessionManager, scanner: Boolean? = null) = Device(
         pushType = session.getPushType(),
         pushEndpoint = session.getPushEndpoint(),
         appVersion = "${com.pingolin.note.BuildConfig.VERSION_NAME} " +
             "(${com.pingolin.note.BuildConfig.VERSION_CODE})",
         scanner = scanner,
+        vermont = com.pingolin.note.minorpush.MinorPushes.shellVermont(session),
+        words = Words.of(context),
+        language = com.pingolin.note.util.ScreenLanguage.tag(context),
+        region = com.pingolin.note.util.DeviceRegion.of(context),
     )
 
     /** The snapshot itself: pure, so the unit test can read it directly. */
     fun snapshot(device: Device): JSONObject {
         val push = when (device.pushType) {
             "unifiedpush" -> if (device.pushEndpoint.isNullOrBlank()) {
-                "UnifiedPush · waiting for distributor"
+                device.words.pushWaiting
             } else {
                 "UnifiedPush"
             }
             "fcm" -> "Google FCM"
-            else -> "Not registered"
+            else -> device.words.pushNone
         }
         // rows: [{id, label, value, section}]. The page renders them in this
         // order and does not interpret any of it beyond the section deep link.
@@ -145,13 +198,13 @@ object WebAppDeviceState {
             // a group rather than describing one setting, which reads as noise
             // next to a row like "Push delivery · Google FCM" that names one
             // thing. The sheet states each protection exactly.
-            row("security", "Security", "", SECTION_SECURITY),
-            row("push", "Push delivery", push, SECTION_NOTIFICATIONS),
+            row("security", device.words.security, "", SECTION_SECURITY),
+            row("push", device.words.push, push, SECTION_NOTIFICATIONS),
         ) + listOfNotNull(
             // Only where there is a scanner. Its value is the answer to the consent question, which the row asks
             // again (ScanConsent).
             device.scanner?.let { allowed ->
-                row("scanner", "Google's scanner", if (allowed) "Allowed" else "Not allowed", SECTION_SCANNER)
+                row("scanner", device.words.scanner, if (allowed) device.words.scannerAllowed else device.words.scannerNotAllowed, SECTION_SCANNER)
             },
         ) + listOf(
             // These three have to be rows.
@@ -167,13 +220,20 @@ object WebAppDeviceState {
             //
             // About carries the version as its value so the number
             // a support request needs is legible without a tap.
-            row("about", "About", device.appVersion.orEmpty(), SECTION_ABOUT),
-            row("diagnostics", "Diagnostics", "", SECTION_DIAGNOSTICS),
-            row("account", "Delete account", "", SECTION_ACCOUNT),
+            row("about", device.words.about, device.appVersion.orEmpty(), SECTION_ABOUT),
+            row("diagnostics", device.words.diagnostics, "", SECTION_DIAGNOSTICS),
+            row("account", device.words.deleteAccount, "", SECTION_ACCOUNT),
         )
 
         return JSONObject().apply {
             put("platform", "android")
+            put("language", device.language)
+            device.region?.let { put("region", it) }
+            // This shell hands a tapped tel: or sms: link to the dialer or the messaging app
+            // (ShellNavigation.phone), so the page may show the helpline's number and keyword as
+            // links; without it they stay plain text.
+            put("phoneLinks", true)
+            device.vermont?.let { put("vermont", it) }
             put("rows", org.json.JSONArray(rows))
             put(
                 "sections",

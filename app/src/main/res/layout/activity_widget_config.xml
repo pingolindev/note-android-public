@@ -11,7 +11,7 @@
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
         android:background="#FF1E1E2E"
-        app:title="Select a note"
+        app:title="@string/widget_picker_title"
         app:titleTextColor="#FFCDD6F4"
         app:navigationIcon="@drawable/ic_back"
         app:navigationIconTint="#FFCDD6F4" />

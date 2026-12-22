@@ -60,6 +60,14 @@ class NoteApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var connectivityMonitor: com.pingolin.note.util.ConnectivityMonitor
 
+    /** Store age checks: follows the foreground and the session from process start (storeage/). */
+    @Inject
+    lateinit var storeAgeCheck: com.pingolin.note.storeage.StoreAgeCheck
+
+    /** A minor's notifications on a device in Vermont (minorpush/): from process start. */
+    @Inject
+    lateinit var vermontCheck: com.pingolin.note.minorpush.VermontCheck
+
     /** Required so WorkManager can construct `@HiltWorker` workers like
      *  SyncWorker (which has an `@AssistedInject` constructor pulling
      *  SyncRepository from the Hilt graph). Without this factory
@@ -141,6 +149,12 @@ class NoteApplication : Application(), Configuration.Provider {
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
             override fun onActivityDestroyed(a: android.app.Activity) {}
         })
+
+        // Store age checks (storeage/): before any Activity starts, so the
+        // first launch and every return to the foreground are seen. A libre build
+        // never asks, and installs nothing.
+        storeAgeCheck.install(this)
+        vermontCheck.install(this)
 
         // startsWith, not ==: two flavor dimensions make FLAVOR "devGms"/"devLibre".
         if (BuildConfig.FLAVOR.startsWith("dev")) {
@@ -273,7 +287,7 @@ class NoteApplication : Application(), Configuration.Provider {
             sessionManager.getAccessToken()
                 ?.takeUnless { com.pingolin.note.util.AccessTokenExpiry.needsRefresh(it, System.currentTimeMillis() / 1000) }
                 ?.let { token ->
-                    AuthMePrefetch.start(BuildConfig.NOTE_API_BASE_URL, token, "PingolinNoteShell", compromisedKeyTrust.socketFactory())
+                    AuthMePrefetch.start(BuildConfig.NOTE_API_BASE_URL, token, "PingolinNoteShell", compromisedKeyTrust.socketFactory(), com.pingolin.note.util.ScreenLanguage.tag(this))
                 }
         }
     }
@@ -309,18 +323,18 @@ class NoteApplication : Application(), Configuration.Provider {
             }
 
             val syncChannel = NotificationChannel(
-                "note_sync", "Sync",
+                "note_sync", getString(R.string.notification_channel_sync),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Background sync status"
+                description = getString(R.string.notification_channel_sync_description)
                 setShowBadge(false)
             }
 
             val pinnedChannel = NotificationChannel(
-                PinnedNoteService.CHANNEL_PINNED_NOTES, "Pinned Notes",
+                PinnedNoteService.CHANNEL_PINNED_NOTES, getString(R.string.notification_channel_pinned),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Notes pinned to the notification shade and lock screen"
+                description = getString(R.string.notification_channel_pinned_description)
                 // Redact on the lock screen: a pinned note carries a decrypted
                 // title + preview, which must stay behind the keyguard / App
                 // Lock. VISIBILITY_PRIVATE shows a placeholder until unlock.

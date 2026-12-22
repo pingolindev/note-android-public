@@ -161,7 +161,7 @@
                 android:layout_height="80dp"
                 android:layout_marginTop="64dp"
                 android:src="@android:drawable/ic_dialog_email"
-                android:contentDescription="Email verification"
+                android:contentDescription="@string/auth_verify_email_image"
                 app:tint="?attr/colorPrimary"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"

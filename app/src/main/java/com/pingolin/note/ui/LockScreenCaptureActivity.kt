@@ -71,6 +71,9 @@ class LockScreenCaptureActivity : AppCompatActivity() {
     @Inject
     lateinit var noteRepository: NoteRepository
 
+    @Inject
+    lateinit var storeAgeCheck: com.pingolin.note.storeage.StoreAgeCheck
+
     private var saving = false
     private var noteType = "text"
     private val checklistRows = mutableListOf<ChecklistRow>()
@@ -109,7 +112,9 @@ class LockScreenCaptureActivity : AppCompatActivity() {
         noteType = intent.getStringExtra(EXTRA_NOTE_TYPE) ?: "text"
 
         val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        if (!keyguard.isKeyguardLocked) {
+        // A store age check holds the app: no note is written from here either.
+        // The router shows its screen once the phone is unlocked.
+        if (!keyguard.isKeyguardLocked || storeAgeCheck.holds()) {
             // Unlocked: hand off to the full editor in the app.
             startActivity(
                 Intent(this, MainActivity::class.java).apply {

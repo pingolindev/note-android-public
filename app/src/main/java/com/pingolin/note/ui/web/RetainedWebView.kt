@@ -120,6 +120,17 @@ object RetainedWebView {
     @Volatile
     private var parkedSession: PageSession? = null
 
+    /** The page went for the account site's sign-in while parked ([PageSignIn]): cancelled, not yet checked. */
+    @Volatile
+    private var wentForSignIn = false
+
+    /** Whether the parked page went for the account site's sign-in since the last ask; cleared by asking. */
+    fun takeWentForSignIn(): Boolean {
+        val went = wentForSignIn
+        wentForSignIn = false
+        return went
+    }
+
     /** Set [parkedSession] from [make], once per process. Main thread. */
     internal fun parkedSessionOnce(make: () -> PageSession) {
         if (parkedSession == null) parkedSession = make()
@@ -159,11 +170,25 @@ object RetainedWebView {
         /**
          * Parked, nothing is shown and nothing can be opened: a main-frame navigation to a page
          * that isn't the app's (ShellNavigation) is cancelled, where on screen it would open in
-         * the browser.
+         * the browser. The account site's sign-in page is cancelled too ([PageSignIn]), and the
+         * next screen to take the WebView runs the app's check ([takeWentForSignIn]); so is a tel:,
+         * sms: or mailto: link, which on screen opens the dialer, the messaging app or the mail app.
          */
-        override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean =
-            ShellNavigation.decide(req.url.scheme, req.url.host, req.url.port, req.isForMainFrame) ==
+        override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
+            // A tel: or sms: link: parked, there is nothing to open it in (ShellNavigation.phone).
+            if (ShellNavigation.phone(req.url.toString(), req.isForMainFrame, req.hasGesture()) != null) return true
+            // Nor a mailto: link (ShellNavigation.mail).
+            if (ShellNavigation.mail(req.url.toString(), req.isForMainFrame, req.hasGesture()) != null) return true
+            if (req.isForMainFrame &&
+                PageSignIn.isAccountSiteSignIn(req.url.scheme, req.url.host, req.url.port, req.url.path)
+            ) {
+                android.util.Log.w("RetainedWebView", "the parked page went for the account site's sign-in: checked at the next open")
+                wentForSignIn = true
+                return true
+            }
+            return ShellNavigation.decide(req.url.scheme, req.url.host, req.url.port, req.isForMainFrame) ==
                 ShellNavigation.Where.OUTSIDE
+        }
 
         /**
          * Parked, the page keeps running: its timers, and with them its account check once a
@@ -393,6 +418,8 @@ object RetainedWebView {
         saveChannelInstalled = false
         nudgeChannelInstalled = false
         trustChannelInstalled = false
+        // Its page goes with it: the next one starts with nothing to check.
+        wentForSignIn = false
         if (w != null) {
             (w.parent as? ViewGroup)?.removeView(w)
             w.destroy()
@@ -425,6 +452,8 @@ object RetainedWebView {
         saveChannelInstalled = false
         nudgeChannelInstalled = false
         trustChannelInstalled = false
+        // Its page goes with it: the next one starts with nothing to check.
+        wentForSignIn = false
         if (w != null) {
             (w.parent as? ViewGroup)?.removeView(w)
             // The HTTP cache (encrypted attachment blobs, `private,

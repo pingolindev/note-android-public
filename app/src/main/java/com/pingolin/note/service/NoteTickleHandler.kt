@@ -38,18 +38,21 @@ import javax.inject.Singleton
  * Shared "what a tickle does" router + notification renderer.
  *
  * The note server's push dispatcher sends content-free tickles, JSON of the shape
- * `{"type":"tickle","kind":"reminder|share|notebook_share|sync|finish_shares","refId":<id>}`,
+ * `{"type":"tickle","kind":"reminder|share|notebook_share|sync|finish_shares|board_card","refId":<id>}`,
  * over whichever push channels the device has registered: FCM or UnifiedPush. This class
  * centralises the downstream:
  *   - "share"             → generic "new share" notification (device-local
  *                           "Shared notes" category gates it); the inbox syncs
  *                           on next open regardless. "notebook_share" is the
  *                           same, in its own words ([ShareNotice]).
- *   - "sync"              → silent immediate [SyncWorker] pull (never gated,
+ *   - "sync"              → silent immediate [SyncWorker] pull (never gated:
  *                           it's a data pull, not a user-facing notification).
  *   - "finish_shares"     → the same silent immediate sync, at whose end the
  *                           notes shared with someone who has just signed up
  *                           are finished ([InvitationFinisher]). Nothing shown.
+ *   - "board_card"        → "a card was assigned to you", opening the note
+ *                           [BoardCardNotice] (the "Shared notes" category
+ *                           gates it too). Its `refId` is the note.
  *   - "reminder"/"tickle" → fetch pending reminders and post a generic
  *                           "Reminder" notification (device-local "Reminders"
  *                           category gates it). No note content is embedded,
@@ -73,16 +76,18 @@ class NoteTickleHandler @Inject constructor(
 ) {
 
     /**
-     * Route a decoded tickle. [kind] MUST win over [type], the dispatcher
-     * always sends `type="tickle"` with the real event in `kind`, so branching
-     * on `type` alone sends share invites into the reminder fetch, which finds
-     * nothing and drops them silently. Bare `type` values are also accepted, for
-     * a sender that doesn't set `kind`.
-     * Suspends for the reminder fetch; callers launch it on their own scope.
+     * Route a decoded tickle. [kind] MUST win over [type]: the dispatcher always
+     * sends `type="tickle"` with the real event in `kind`, so branching on `type`
+     * alone sends share invites into the reminder fetch, which finds nothing and
+     * drops them silently. Bare `type` values are also accepted, for a sender that
+     * doesn't set `kind`. [refId] is the push's `refId`: the note, for a board
+     * card. Suspends for the reminder fetch; callers launch it on their own scope.
      */
-    suspend fun handle(kind: String?, type: String?) {
+    suspend fun handle(kind: String?, type: String?, refId: String? = null) {
+        // A store age check holds the app: a push wakes nothing (no sync, no notification).
+        if (com.pingolin.note.storeage.StoreAgeHolds.held(context, sessionManager.getUserId())) return
         when (val tag = kind ?: type) {
-            "share", ShareNotice.NOTEBOOK_KIND -> if (sessionManager.areShareNotificationsEnabled()) {
+            "share", ShareNotice.NOTEBOOK_KIND -> if (com.pingolin.note.minorpush.MinorPushes.mayShowShare(sessionManager)) {
                 showShareNotification(tag)
             }
             "sync" -> {
@@ -97,7 +102,8 @@ class NoteTickleHandler @Inject constructor(
                 SyncWorker.enqueueImmediateSync(context)
             }
             "identities" -> identityRecheck.onNudge()
-            "reminder", "tickle" -> if (sessionManager.areReminderNotificationsEnabled()) {
+            BoardCardNotice.KIND -> BoardCardNotice.deliver(context, sessionManager, refId)
+            "reminder", "tickle" -> if (com.pingolin.note.minorpush.MinorPushes.mayShowReminderPush(sessionManager)) {
                 Log.d(TAG, "Reminder tickle — fetching pending reminders")
                 fetchAndShowReminders()
             }
@@ -116,8 +122,8 @@ class NoteTickleHandler @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(ShareNotice.title(kind))
-            .setContentText(ShareNotice.text(kind))
+            .setContentTitle(ShareNotice.title(context, kind))
+            .setContentText(ShareNotice.text(context, kind))
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(androidx.core.content.ContextCompat.getColor(context, R.color.primary))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -144,12 +150,12 @@ class NoteTickleHandler @Inject constructor(
             if (reminders.isEmpty()) return
 
             val count = reminders.size
-            val title = if (count == 1) "Reminder" else "$count reminders"
+            val title = ShareNotice.remindersTitle(context, count)
             // A single pending reminder deep-links straight to its note (the item
             // id is opaque, no E2EE content leaks). With several we can't pick
             // one, so fall back to just opening the app.
             val singleNoteId = reminders.singleOrNull()?.itemId
-            val body = if (singleNoteId != null) "Tap to open the note" else "Tap to view your notes"
+            val body = ShareNotice.remindersText(context, single = singleNoteId != null)
 
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

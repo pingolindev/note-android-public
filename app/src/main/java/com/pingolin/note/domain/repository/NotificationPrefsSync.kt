@@ -72,6 +72,9 @@ class NotificationPrefsSync @Inject constructor(
             prefs.emailEnabled?.let { sessionManager.setEmailNotificationsEnabled(it) }
             prefs.remindersEmail?.let { sessionManager.setReminderEmailEnabled(it) }
             prefs.sharedNotesEmail?.let { sessionManager.setShareEmailEnabled(it) }
+            // The kinds a minor whose device is in Vermont turned on: the
+            // receivers' and the reminder alarm's gate (minorpush/MinorPushes).
+            prefs.minorPushesOn?.let { sessionManager.setMinorKindsOn(it.toSet()) }
             true
         } catch (e: Exception) {
             // Offline is the common case here and is not worth a warning.
