@@ -25,20 +25,20 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Keeps the device-local notification gates in step with the server row.
+ * Keeps the device-local notification gates in step with the server
+ * row.
  *
- * ## Why this has to exist
+ * `ReminderReceiver`, `NoteTickleHandler`, `NoteUnifiedPushReceiver`
+ * and `NoteFirebaseMessagingService` all gate on the SessionManager
+ * copy (`areReminderNotificationsEnabled` /
+ * `areShareNotificationsEnabled`), not on the server. They have to,
+ * because a fired alarm has no network and a push has already arrived
+ * by the time it is read.
  *
- * `ReminderReceiver`, `NoteTickleHandler`, `NoteUnifiedPushReceiver` and
- * `NoteFirebaseMessagingService` all gate on the SessionManager copy
- * (`areReminderNotificationsEnabled` / `areShareNotificationsEnabled`), not on
- * the server, they have to, because a fired alarm has no network and a push
- * has already arrived by the time it is read.
- *
- * The categories are changed in the web panel, which writes the server row.
- * Without this sync nothing on the device would learn about the change, so
- * turning reminders off on the web would leave the phone firing local reminder
- * notifications forever.
+ * The categories are changed in the web panel, which writes the server
+ * row. Without this sync nothing on the device would learn about the
+ * change, so turning reminders off on the web would leave the phone
+ * firing local reminder notifications forever.
  *
  * Best-effort by design: offline or a failed request leaves the last known
  * values in place. It never writes to the server; the panel that made the

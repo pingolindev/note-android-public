@@ -46,6 +46,10 @@ interface ReminderDao {
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun delete(id: String)
 
+    /** Every reminder of a note, which is gone for good. */
+    @Query("DELETE FROM reminders WHERE item_id = :itemId")
+    suspend fun deleteForItem(itemId: String)
+
     /** Drop reminders that have already fired or been dismissed and
      *  whose trigger time is older than [cutoff]. Called from the
      *  sync worker so the table doesn't grow unbounded. */

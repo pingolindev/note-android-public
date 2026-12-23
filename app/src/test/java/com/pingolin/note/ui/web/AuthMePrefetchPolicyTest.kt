@@ -25,20 +25,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The rule that decides whether a prefetched `/auth/me` may answer a request.
- *
- * ## Why this is the test worth having
+ * The rule that decides whether a prefetched `/auth/me` may answer a
+ * request.
  *
  * [AuthMePrefetch] holds a credentialed, per-user response in a process-wide
- * singleton and hands it to the WebView. The performance win is worth nothing if
- * that response can ever reach the wrong request, and the worst version of that
- * failure (serving one account's identity to another after a switch) would be
- * silent, because the body is a perfectly valid `/auth/me` payload. The check is
- * therefore a pure function, so every refusal can be asserted here rather than
- * inferred from a device log.
+ * singleton and hands it to the WebView. The performance win is worth
+ * nothing if that response can ever reach the wrong request, and the worst
+ * version of that failure (serving one account's identity to another after a
+ * switch) would be silent, because the body is a perfectly valid `/auth/me`
+ * payload. The check is therefore a pure function, so every refusal can be
+ * asserted here rather than inferred from a device log.
  *
- * `mayServe` is written so every clause is a refusal and the only way through is
- * the exact request it was fetched for. These cases are one per clause.
+ * `mayServe` is written so every clause is a refusal and the only way
+ * through is the exact request it was fetched for. These cases are one per
+ * clause.
  */
 class AuthMePrefetchPolicyTest {
 

@@ -33,15 +33,15 @@ import androidx.security.crypto.MasterKey
  * replacement is one implementation behind this function, not a hunt through the
  * app.
  *
- *   This is deliberately not a migration: same file names, same default master key,
- *   same AES256_SIV/AES256_GCM schemes, so every existing install reads exactly the
- *   bytes it wrote. Nothing to migrate, nothing to lose.
+ * This is deliberately not a migration: same file names, same default master key,
+ * same AES256_SIV/AES256_GCM schemes, so every existing install reads exactly the
+ * bytes it wrote. Nothing to migrate, nothing to lose.
  *
- * Why that caution matters
- *   Bulk-migrating this storage and clearing the old key file on first launch
- *   destroys users' E2EE keys; they then have to sign out and back in to re-derive
- *   them from the server. Any change here migrates LAZILY on read, never
- *   bulk-converts-then-clears, and never deletes the old file.
+ * Bulk-migrating this storage and clearing the old key file on first
+ * launch destroys users' E2EE keys; they then have to sign out and back
+ * in to re-derive them from the server. Any change here migrates lazily
+ * on read, never bulk-converts-then-clears, and never deletes the old
+ * file.
  *
  * Callers keep their own error handling
  *   This only constructs. It does not catch: SessionManager turns a failure into a

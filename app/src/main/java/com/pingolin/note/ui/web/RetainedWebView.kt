@@ -62,11 +62,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   for dialogs, IME and window callbacks while it is on screen, and holds nothing
  *   but the application once it is not.
  *
- * What the caller still owes
- *   Clients (`webViewClient`, `webChromeClient`) capture the Activity, they call
- *   finish() and read Activity state, so [WebAppActivity] re-assigns them on every
- *   acquire. Do not set them here; a retained client would keep a dead Activity
- *   alive and route a close() to it.
+ * The caller sets the clients. `webViewClient` and `webChromeClient` capture
+ * the Activity (they call finish() and read Activity state), so
+ * [WebAppActivity] re-assigns them on every acquire. Do not set them here; a
+ * retained client would keep a dead Activity alive and route a close() to
+ * it.
  *
  * SECURITY
  *   A retained WebView keeps a booted, authenticated document (cookies, the cached

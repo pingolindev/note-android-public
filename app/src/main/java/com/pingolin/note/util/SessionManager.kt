@@ -269,6 +269,7 @@ class SessionManager internal constructor(
             .remove(KEY_SEEN_ACCEPTED_NOTEBOOKS)
             .remove(KEY_OFFERED_NOTEBOOKS)
             .remove(KEY_OFFERS_KNOWN_AS_OF)
+            .remove(KEY_PURGED_SINCE)
             .remove(KEY_HELD_FOR_AN_INVITATION)
             .remove(KEY_DISPLAY_NAME)
             .remove(KEY_MASTER_KEY)
@@ -351,6 +352,18 @@ class SessionManager internal constructor(
 
     /** Null when no refresh that knew what was on offer has seen a share on this device. */
     fun getOffersKnownAsOf(): String? = prefs.getString(KEY_OFFERS_KNOWN_AS_OF, null)
+
+    /**
+     * The server's time of this account's last complete pull on this device, sent as
+     * `purged_since` so the next pull says what was deleted for good since (SyncRepository). The
+     * account's, like the cursor the rows give.
+     */
+    fun setPurgedSince(serverTime: String) {
+        prefs.edit().putString(KEY_PURGED_SINCE, serverTime).apply()
+    }
+
+    /** Null before this account's first complete pull here. */
+    fun getPurgedSince(): String? = prefs.getString(KEY_PURGED_SINCE, null)
 
     /**
      * The shared notes held back because of an invitation, as the last inbox refresh left them
@@ -772,6 +785,7 @@ class SessionManager internal constructor(
         private const val KEY_SEEN_ACCEPTED_NOTEBOOKS = "seen_accepted_notebooks"
         private const val KEY_OFFERED_NOTEBOOKS = "offered_notebooks"
         private const val KEY_OFFERS_KNOWN_AS_OF = "offers_known_as_of"
+        private const val KEY_PURGED_SINCE = "purged_since"
         private const val KEY_HELD_FOR_AN_INVITATION = "held_for_an_invitation"
         private const val KEY_THEME = "theme"
         private const val KEY_MASTER_KEY = "master_key"

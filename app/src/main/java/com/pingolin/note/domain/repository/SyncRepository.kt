@@ -166,7 +166,17 @@ class SyncRepository @Inject constructor(
             0
         }
         if (deleted > 0) android.util.Log.i(TAG, "Replayed $deleted pending deletes")
-        val pullResult = pullRemoteChanges(actingUser)
+        var pullResult = pullRemoteChanges(actingUser)
+        // Asked to reconcile by a pull that was not a full one: a full pull now. It sends the same
+        // purged_since, is asked again, and drops at its end what the server no longer holds.
+        if (pullResult.wantsFullPull) {
+            val full = pullRemoteChanges(actingUser, everything = true)
+            pullResult = PullResult(
+                itemCount = pullResult.itemCount + full.itemCount,
+                conflicts = pullResult.conflicts + full.conflicts,
+                dropped = pullResult.dropped + full.dropped,
+            )
+        }
         android.util.Log.i(TAG, "Pull complete: ${pullResult.itemCount} items pulled")
         val backfilled = backfillUndecryptedItems(actingUser)
         if (backfilled > 0) android.util.Log.i(TAG, "Backfilled $backfilled items")
@@ -201,7 +211,7 @@ class SyncRepository @Inject constructor(
 
         // Rows the inbox refresh took out were announced right after it (tellWidgetsOfRemovedRows).
         // Rows a second reading of the inbox may have added are announced here.
-        if (pullResult.itemCount > 0 || backfilled > 0 || answered) {
+        if (pullResult.itemCount > 0 || backfilled > 0 || answered || pullResult.dropped > 0) {
             WidgetUpdateHelper.notifyDataChanged(appContext)
         }
 
@@ -284,6 +294,9 @@ class SyncRepository @Inject constructor(
         // items, comfortably above any real vault; hitting it means the server is
         // misbehaving, so bail loudly and let the next cycle resume from the cursor.
         private const val MAX_SYNC_PAGES = 10_000
+
+        /** The server's own overlap for its records of items deleted for good. */
+        private val RECONCILE_SPARES: java.time.Duration = java.time.Duration.ofMinutes(10)
     }
 
     private suspend fun pushDirtyItems(): Int {
@@ -381,9 +394,26 @@ class SyncRepository @Inject constructor(
         return totalPushed
     }
 
-    private suspend fun pullRemoteChanges(actingUser: String?): PullResult {
-        val cursorMs = itemDao.getMaxUpdatedAt() ?: 0L
+    /**
+     * `everything`: read every row from the beginning, as a reconcile asks.
+     *
+     * Each page also asks what the server deleted for good since this device's last complete pull
+     * (`purged_since`): a pull returns only rows that exist, so a device that never saw a note in the
+     * trash before it was deleted for good kept it, in its widgets and its notification too. Those ids
+     * go before the page's rows. When a record this device may need is no longer kept, the server says
+     * `reconcile`, and a full pull that read every page drops the account's own rows it did not
+     * return. `purged_since` is the server's time, or `none` before the first complete pull.
+     */
+    private suspend fun pullRemoteChanges(actingUser: String?, everything: Boolean = false): PullResult {
+        val cursorMs = if (everything) 0L else (itemDao.getMaxUpdatedAt() ?: 0L)
         val cursor = Instant.ofEpochMilli(cursorMs).toString()
+        val fullRun = cursorMs == 0L
+        val purgedSince = sessionManager.getPurgedSince() ?: "none"
+        val returned = HashSet<String>()
+        var runServerTime: String? = null
+        var runReconcile = false
+        var complete = false
+        var dropped = 0
 
         var totalItems = 0
         var conflicts = 0
@@ -402,6 +432,8 @@ class SyncRepository @Inject constructor(
         android.util.Log.d(TAG, "Pull: cursor=$currentCursor")
 
         while (hasMore) {
+            // True only once a page has landed that says it is the last.
+            complete = false
             // Break loudly rather than follow a server that never stops claiming
             // hasMore (see MAX_SYNC_PAGES); the cursor has already advanced, so a
             // later cycle resumes from where we stopped.
@@ -410,7 +442,12 @@ class SyncRepository @Inject constructor(
                 break
             }
             pagesFetched++
-            val response = noteApi.syncPull(since = currentCursor, sinceId = currentCursorId, limit = 100)
+            val response = noteApi.syncPull(
+                since = currentCursor,
+                sinceId = currentCursorId,
+                limit = 100,
+                purgedSince = purgedSince,
+            )
             android.util.Log.d(TAG, "Pull response: ${response.code()}, success=${response.isSuccessful}")
             if (!response.isSuccessful) {
                 android.util.Log.e(TAG, "Pull failed: ${response.code()} ${response.errorBody()?.string()}")
@@ -419,6 +456,17 @@ class SyncRepository @Inject constructor(
 
             val body = response.body()?.data ?: break
             android.util.Log.d(TAG, "Pull page: ${body.items.size} items, hasMore=${body.hasMore}, cursor=${body.cursor}")
+            if (runServerTime == null) runServerTime = body.serverTime
+            if (body.reconcile == true) runReconcile = true
+            body.items.forEach { returned.add(it.id) }
+
+            // Items deleted for good go before this page's rows, whatever this device holds of them:
+            // a write to one can never land, and one made again under the same id comes back in a row.
+            val purged = body.purged.orEmpty()
+            if (purged.isNotEmpty()) {
+                if (sessionManager.getUserId() != actingUser) break
+                dropped += dropGone(purged)
+            }
 
             // Decrypt and collect all items for this page. The per-item
             // decrypt is JNI crypto + JSON parsing; a foreground refresh
@@ -597,13 +645,78 @@ class SyncRepository @Inject constructor(
             }
 
             hasMore = body.hasMore
+            complete = !body.hasMore
             currentCursor = body.cursor ?: break
             // Advance the tie-breaker in lockstep with the cursor so the next
             // page resumes exactly after this page's last item.
             currentCursorId = body.cursorId
         }
 
-        return PullResult(totalItems, conflicts)
+        // Only after every page was read, none failed and the account is still the one this pulled
+        // for. A full pull the server asked to reconcile drops what it did not return; one that is
+        // not full asks for a full one. Otherwise the server's time is the next purged_since (an
+        // older server sends none: nothing changes), and trash past its 30 days by that time goes.
+        var wantsFullPull = false
+        val serverTime = runServerTime
+        if (complete && sessionManager.getUserId() == actingUser) {
+            when {
+                // Judged by the server's time only: without it nothing is dropped.
+                runReconcile && fullRun -> if (serverTime != null) dropped += reconcileWith(returned, actingUser, serverTime)
+                runReconcile -> wantsFullPull = true
+            }
+            if (!wantsFullPull && serverTime != null) {
+                sessionManager.setPurgedSince(serverTime)
+                dropped += dropExpiredTrash(serverTime)
+            }
+        }
+
+        return PullResult(totalItems, conflicts, dropped, wantsFullPull)
+    }
+
+    /**
+     * Take items the server no longer holds off this device: their rows, the alarms and local rows
+     * of their reminders, and a pinned note's notification. The widgets are told after the pull,
+     * and a widget that showed one says it was deleted. Returns how many rows went.
+     */
+    private suspend fun dropGone(ids: Collection<String>): Int {
+        if (ids.isEmpty()) return 0
+        val distinct = ids.distinct()
+        var gone = 0
+        for (chunk in distinct.chunked(500)) gone += itemDao.deleteByIds(chunk)
+        for (id in distinct) {
+            runCatching { reminderScheduler.forgetNote(id) }
+                .onFailure { android.util.Log.w(TAG, "Reminder of a deleted note not forgotten: ${it.javaClass.simpleName}") }
+            runCatching { com.pingolin.note.service.PinnedNoteService.unpinNote(appContext, id) }
+        }
+        return gone
+    }
+
+    /**
+     * After a full pull that read every page, asked to reconcile: drop the account's own rows it did
+     * not return. Never a row with something waiting for the server (a create, an edit or a delete
+     * made here), never one the server changed in the last ten minutes before its time (the pull's
+     * rows come from a replica that may not have that change yet; an item gone in that time is named
+     * by a record on the next pull), and never an item someone shared with the account: its owner is
+     * another account, and the inbox takes it away.
+     */
+    private suspend fun reconcileWith(returned: Set<String>, actingUser: String?, serverTime: String): Int {
+        val now = runCatching { Instant.parse(serverTime) }.getOrNull() ?: return 0
+        val spareAfter = now.minus(RECONCILE_SPARES).toEpochMilli()
+        val missing = itemDao.getSettledOwners()
+            .filter { it.id !in returned && AccountIds.same(it.userId, actingUser) && it.updatedAt <= spareAfter }
+            .map { it.id }
+        return dropGone(missing)
+    }
+
+    /**
+     * Trash past its 30 days by `serverTime`: the server deletes a note 30 days after it went to the
+     * trash, and a trashed row's last change on the server is no earlier than that, so none goes
+     * before its 30 days are over. The server's time, not this device's clock.
+     */
+    private suspend fun dropExpiredTrash(serverTime: String): Int {
+        val now = runCatching { Instant.parse(serverTime) }.getOrNull() ?: return 0
+        val cutoff = now.minus(java.time.Duration.ofDays(30)).toEpochMilli()
+        return dropGone(itemDao.getExpiredTrashIds(cutoff))
     }
 
     /**
@@ -775,5 +888,12 @@ class SyncRepository @Inject constructor(
     }
 
     data class SyncResult(val pushed: Int, val pulled: Int, val conflicts: Int)
-    private data class PullResult(val itemCount: Int, val conflicts: Int)
+    private data class PullResult(
+        val itemCount: Int,
+        val conflicts: Int,
+        /** Rows taken off this device because the server no longer holds them. */
+        val dropped: Int = 0,
+        /** The server asked to reconcile and this pull was not a full one. */
+        val wantsFullPull: Boolean = false,
+    )
 }

@@ -32,21 +32,21 @@ import javax.inject.Singleton
 /**
  * The member list inside a shared notebook.
  *
- * ## Why the roster is IN the notebook, not in the owner's metadata
+ * A member who cannot read the member list cannot wrap a
+ * new note for the others, and a note only its author can
+ * read is not a contribution to anything. So the roster
+ * travels with the notebook object, sealed to every member,
+ * which is why the notebook is shared as an item rather
+ * than existing only as a name in the owner's metadata
+ * blob.
  *
- * A member who cannot read the member list cannot wrap a new note for the
- * others, and a note only its author can read is not a contribution to
- * anything. So the roster travels with the notebook object, sealed to every
- * member, which is why the notebook is shared as an item rather
- * than existing only as a name in the owner's metadata blob.
- *
- * ## Why this writes JSON rather than a data class
- *
- * The notebook document is written by three clients on different release
- * trains, and every write replaces the whole thing. Re-encoding it from a
- * fixed-shape Kotlin object would silently delete any field this version does
- * not model (such as `edit_mode` and `color`). Merging at the JSON level
- * changes `members` and leaves everything else byte-identical.
+ * The notebook document is written by three clients on
+ * different release trains, and every write replaces the
+ * whole thing. Re-encoding it from a fixed-shape Kotlin
+ * object would silently delete any field this version does
+ * not model (such as `edit_mode` and `color`). Merging at
+ * the JSON level changes `members` and leaves everything
+ * else byte-identical.
  */
 @Singleton
 class NotebookRoster @Inject constructor(

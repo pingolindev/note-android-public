@@ -25,29 +25,29 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 
 /**
- * A bottom sheet that opens at its full content height, in every orientation.
+ * A bottom sheet that opens at its full content height, in every
+ * orientation.
  *
- * ## Why this exists
+ * Material's default is a collapsed sheet whose peek height is a
+ * fraction of the window. In portrait that fraction is generous
+ * enough that a short sheet looks fine by accident. In landscape
+ * it is not: in a phone-sized landscape window (780.2 x 411.4 dp)
+ * the device-settings sheet comes up as a **64 dp stub**, title, a
+ * clipped subtitle, and the App Lock PIN, biometrics and Block
+ * screenshots switches absent from the view tree entirely, with no
+ * drag or scroll that reaches them. Turn the phone sideways and
+ * the app's only device-local security controls would be
+ * unreachable.
  *
- * Material's default is a collapsed sheet whose peek height is a fraction of the
- * window. In portrait that fraction is generous enough that a short sheet looks
- * fine by accident. In landscape it is not: in a phone-sized landscape window
- * (780.2 x 411.4 dp) the device-settings sheet comes up as a **64 dp
- * stub**, title, a clipped subtitle, and the App Lock PIN, biometrics and Block
- * screenshots switches absent from the view tree entirely, with no drag or scroll
- * that reaches them. Turn the phone sideways and the app's only device-local
- * security controls would be unreachable.
+ * It is a base class, not a copy in each sheet, for the reason
+ * [DeviceSettingsSheet] hosts the real settings fragment: behaviour that has
+ * to be remembered three times will be present in two of them. Any new sheet
+ * should extend this.
  *
- * ## Why a base class rather than three copies
- *
- * Same reason [DeviceSettingsSheet] hosts the real settings fragment instead of
- * reimplementing its controls: behaviour that has to be remembered three times
- * will be present in two of them. Any new sheet should extend this.
- *
- * `isFitToContents` keeps a short sheet short, expanding is about removing the
- * arbitrary peek cap, not about forcing every sheet to full height.
- * `skipCollapsed` means a downward drag dismisses instead of snapping back to a
- * stub the user cannot use.
+ * `isFitToContents` keeps a short sheet short, expanding is about
+ * removing the arbitrary peek cap, not about forcing every sheet
+ * to full height. `skipCollapsed` means a downward drag dismisses
+ * instead of snapping back to a stub the user cannot use.
  */
 abstract class ExpandedBottomSheetDialogFragment : BottomSheetDialogFragment() {
 

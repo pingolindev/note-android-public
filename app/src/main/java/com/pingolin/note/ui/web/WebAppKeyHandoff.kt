@@ -19,33 +19,31 @@
 package com.pingolin.note.ui.web
 
 /**
- * Builds the document-start script that hands this device's already-unlocked
- * E2EE keys to the web app, so opening the web editor does not ask the user for
- * their password again.
+ * Builds the document-start script that hands this device's
+ * already-unlocked E2EE keys to the web app, so opening the web
+ * editor does not ask the user for their password again.
  *
- * ## Why this is not a new exposure
+ * The web app **already** keeps all six values listed below in
+ * `sessionStorage` during normal browser use: `crypto.ts
+ * persistToSessionStorage()` writes them after any successful unlock,
+ * and `restoreFromSession()` reads them straight back. This handoff puts
+ * the same values in the same place; it only changes how they got there
+ * (from the native session rather than from a password the user
+ * retyped).
  *
- * The web app **already** keeps all five of these values in `sessionStorage`
- * during normal browser use: `crypto.ts persistToSessionStorage()` writes them
- * after any successful unlock, and `restoreFromSession()` reads them straight
- * back. This handoff puts the same values in the same place; it only changes
- * how they got there (from the native session rather than from a password the
- * user retyped).
+ * A **push, never a pull.** No `@JavascriptInterface` is exposed, so the
+ * page has nothing it can call to *ask* for key material. The script writes
+ * and returns. It is injected at document start against an explicit
+ * single-origin allowlist (never a wildcard) and it checks that origin
+ * itself, first, where it runs: the resume path
+ * (WebAppActivity.refreshKeyHandoffInPlace) goes through evaluateJavascript,
+ * which has no allowlist and runs in whatever the main frame shows, the
+ * account portal or any page a link led to. Before the check was in the
+ * script, every resume handed the keys to that page. `location` and its
+ * `origin` can't be redefined by a page, so the check can't be faked from
+ * inside it.
  *
- * ## What it must never become
- *
- * A **push, never a pull.** No `@JavascriptInterface` is exposed, so the page
- * has nothing it can call to *ask* for key material. The script writes and
- * returns. It is injected at document start against an explicit single-origin
- * allowlist (never a wildcard) AND it checks that origin itself, first,
- * where it runs: the resume path (WebAppActivity.refreshKeyHandoffInPlace)
- * goes through evaluateJavascript, which has no allowlist and runs in
- * whatever the main frame shows, the account portal or any page a link led
- * to. Before the check was in the script, every resume handed the keys to
- * that page. `location` and its `origin` can't be redefined by a page, so the
- * check can't be faked from inside it.
- *
- * ## The value contract, verified against both sides
+ * The values, as both sides read them:
  *
  * | sessionStorage key | value |
  * |---|---|
@@ -56,15 +54,17 @@ package com.pingolin.note.ui.web
  * | `pingolin_note_sign_public`  | Ed25519 public key |
  * | `pingolin_note_pq_root`      | the account's post-quantum root (absent: removed) |
  *
- * All base64, libsodium `base64_variants.ORIGINAL`, which is standard base64
- * with padding, i.e. exactly Android's `Base64.NO_WRAP`.
+ * All base64, libsodium `base64_variants.ORIGINAL`, which is
+ * standard base64 with padding, i.e. exactly Android's
+ * `Base64.NO_WRAP`.
  *
- * The signing keys must be the account's **real Ed25519 seed**, not derived
- * from the sharing scalar. If they are omitted the web app falls back to
- * `installSigningKeyFromSharingKey()`, which seeds Ed25519 from the X25519
- * scalar, and "a signature made with the sharing scalar never verifies
- * against" the directory's published `signing_public_key`, so every share this
- * device sent would be dropped by its recipients.
+ * The signing keys must be the account's **real Ed25519 seed**, not
+ * derived from the sharing scalar. If they are omitted the web app
+ * falls back to `installSigningKeyFromSharingKey()`, which seeds
+ * Ed25519 from the X25519 scalar, and "a signature made with the
+ * sharing scalar never verifies against" the directory's published
+ * `signing_public_key`, so every share this device sent would be
+ * dropped by its recipients.
  */
 object WebAppKeyHandoff {
 

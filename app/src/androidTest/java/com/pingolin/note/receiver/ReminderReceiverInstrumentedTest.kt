@@ -45,30 +45,30 @@ import java.time.Instant
 import javax.inject.Inject
 
 /**
- * Instrumented tests for [ReminderReceiver]: the JVM-ignored counterpart is
+ * Instrumented tests for [ReminderReceiver]: the JVM-ignored
+ * counterpart is
  * `app/src/test/java/com/pingolin/note/receiver/ReminderReceiverTest.kt`.
  *
- * ## What these tests guard
+ * An alarm outlives logout and account switch, so it must not carry
+ * the decrypted note title in its PendingIntent extras: a fired
+ * reminder would post account A's title into a logged-out or
+ * *different* account's tray. The receiver carries only the note id
+ * and, at fire time, requires a live session and re-resolves the
+ * note from Room (wiped on logout, repopulated per-account on
+ * switch).
  *
- * An alarm outlives logout and account switch, so it must not carry the
- * decrypted note title in its PendingIntent extras: a fired reminder would
- * post account A's title into a logged-out or *different* account's tray. The
- * receiver carries only the note id and, at fire time, requires a live
- * session and re-resolves the note from Room (wiped on logout, repopulated
- * per-account on switch).
+ * These tests cover those gates (absent session, absent row, App
+ * Lock redaction) because those are the properties that keep one
+ * account's plaintext out of another's notification shade.
  *
- * These tests cover those gates (absent session, absent row, App Lock
- * redaction) because those are the properties that keep one account's
- * plaintext out of another's notification shade.
- *
- * ## Why sendBroadcast, not a direct onReceive() call
- *
- * `onReceive` calls `goAsync()`, which returns null when the receiver was not
- * invoked by the system, and the `finally { pending.finish() }` then NPEs on
- * a bare `CoroutineScope`, taking the process with it. `exported="false"`
- * only bars other apps; instrumentation runs in the target app's own UID, so
- * an explicit-component broadcast is delivered normally and the framework
- * supplies the real PendingResult that goAsync() hands back.
+ * The tests send a broadcast rather than call `onReceive` directly: it
+ * calls `goAsync()`, which returns null when the system did not invoke
+ * the receiver, and the `finally { pending.finish() }` then NPEs on a
+ * bare `CoroutineScope`, taking the process with it.
+ * `exported="false"` only bars other apps; instrumentation runs in the
+ * target app's own UID, so an explicit-component broadcast is
+ * delivered normally and the framework supplies the real PendingResult
+ * that goAsync() hands back.
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)

@@ -2,14 +2,14 @@
 <!--
   Picker preview for the Quick Capture widget.
 
-  ## Why this file exists at all
-
-  Each widget declares `android:previewLayout`, which is API 31+, so on
-  anything older the picker would fall back to the application icon: all three
-  Pingolin Note widgets would appear as the same generic launcher icon, giving
-  a user no way to tell them apart or see what they were adding.
-  `android:previewImage` is what everything below API 31 shows; previewLayout
-  stays for API 31+, which renders the real thing.
+  Each widget declares `android:previewLayout`, which is API
+  31+, so on anything older the picker would fall back to the
+  application icon: all three Pingolin Note widgets would
+  appear as the same generic launcher icon, giving a user no
+  way to tell them apart or see what they were adding.
+  `android:previewImage` is what everything below API 31 shows;
+  previewLayout stays for API 31+, which renders the real
+  thing.
 
   A layer-list rather than a PNG so it stays in the repo as text, reuses the
   widget's own background drawable, and cannot drift out of sync with the

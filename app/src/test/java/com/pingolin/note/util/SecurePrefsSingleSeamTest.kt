@@ -26,15 +26,15 @@ import org.junit.Test
  * Guards the single seam: `EncryptedSharedPreferences.create` and `MasterKey.Builder` may
  * appear in SecurePrefs.kt and nowhere else.
  *
- * Why a test and not a convention
- *   These APIs are deprecated. Spread over independent call sites, replacing them would
- *   mean one data migration per site, on session tokens, retained content keys, pinned
- *   sender keys and the SQLCipher passphrase. Keeping them in one seam is the part that
- *   decays, because the natural way to add a new encrypted store is to copy an existing
- *   one.
+ * These APIs are deprecated. Spread over independent call sites,
+ * replacing them would mean one data migration per site, on session
+ * tokens, retained content keys, pinned sender keys and the SQLCipher
+ * passphrase. Keeping them in one seam is the part that decays, because
+ * the natural way to add a new encrypted store is to copy an existing
+ * one.
  *
- *   A comment asking people not to would be ignored, so this fails the build instead. It
- *   runs as an ordinary JVM unit test: no device, no Robolectric.
+ * A comment asking people not to would be ignored, so this fails the build instead. It
+ * runs as an ordinary JVM unit test: no device, no Robolectric.
  *
  * If this test fails
  *   You added an encrypted store. Call `SecurePrefs.open(context, "your_file")` instead of

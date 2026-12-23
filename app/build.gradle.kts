@@ -1094,8 +1094,10 @@ dependencies {
 // The plugin registers a `process<Variant>GoogleServices` task for every variant
 // and fails that task when app/google-services.json is absent. Applied
 // unconditionally, that makes `:app:assembleProdLibreRelease` impossible without
-// a Firebase file the libre APK never uses. (See README, "google-services.json,
-// needed for gms builds only".)
+// a Firebase file the libre APK never uses. That file holds a Firebase project's
+// API keys, so it is gitignored and not in this repository: a gms build needs one
+// from a Firebase project of your own, registered for the application ids you
+// build, and a libre build needs none.
 //
 // So apply it unless the requested tasks name a libre variant and no gms one.
 // The default when nothing names a variant (`./gradlew build`, `assemble`, an

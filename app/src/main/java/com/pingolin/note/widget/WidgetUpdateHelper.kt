@@ -26,8 +26,8 @@ import com.pingolin.note.R
 
 /**
  * Utility to refresh all note widgets after data changes.
- * Call this from NoteRepository, SyncRepository,
- * LockScreenCaptureActivity, and ImportRepository.
+ * Call this wherever the notes on this phone change,
+ * or when who may see them changes.
  */
 object WidgetUpdateHelper {
 

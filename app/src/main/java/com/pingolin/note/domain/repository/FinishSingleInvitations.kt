@@ -27,7 +27,7 @@ import kotlinx.coroutines.CancellationException
  * finishes exactly the shares the owner's page would. [InvitationFinisher] runs it in the
  * background with the app's own steps; the page runs its copy while it is open.
  *
- * ## The rule (the page's)
+ * The rule (the page's):
  *
  * - The server lists the caller's shares an invitation left without a key
  *   (`GET /api/v1/shares/unfinished`). Only claimed ones are finished: the address has an account,

@@ -32,17 +32,19 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
 /**
- * Fetch `/api/v1/auth/me` while the native side is still starting up.
+ * Fetch `/api/v1/auth/me` while the native side is still starting
+ * up.
  *
- * ## Why this one request
- *
- * The web editor's `App.tsx` gates the router outlet on `!loading()`, and that
- * only flips in the `finally` of `await authStore.checkAuth()`, so the notes
- * list cannot render until this request returns. It is already as early as the
- * page can make it (its `auth.ts` fires it before `await initCrypto()` precisely
- * so it overlaps the WASM), but the page itself cannot start before the
- * document, the 45KB entry chunk and Solid's boot. Measured on a slow phone across
- * three cold launches (times relative to navigationStart):
+ * The web editor's `App.tsx` gates the router outlet on
+ * `!loading()`, and that only flips in the `finally` of
+ * `await authStore.checkAuth()`, so the notes list cannot
+ * render until this request returns. It is already as early
+ * as the page can make it (its `auth.ts` fires it before
+ * `await initCrypto()` precisely so it overlaps the WASM),
+ * but the page itself cannot start before the document, the
+ * 45KB entry chunk and Solid's boot. Measured on a slow phone
+ * across three cold launches (times relative to
+ * navigationStart):
  *
  *     doc        ->  ~150 ms
  *     index.js    224 ->  295
@@ -50,17 +52,17 @@ import javax.net.ssl.SSLSocketFactory
  *     /auth/me    416 ->  724 / 945     <- ~310ms, strictly serial
  *     list renders ~780-1000
  *
- * So ~310ms of a ~780ms chain is one cookie-authenticated GET that needs no
- * crypto, no chunk and no DOM. This issues the identical request from
- * `Application.onCreate`, in parallel with the WebView provider load, the Hilt
- * graph and both Activities, and hands the result to `shouldInterceptRequest`.
- * Same request, same freshness, only when it is issued changes. (The document
+ * So ~310ms of a ~780ms chain is one cookie-authenticated GET
+ * that needs no crypto, no chunk and no DOM. This issues the
+ * identical request from `Application.onCreate`, in parallel with
+ * the WebView provider load, the Hilt graph and both Activities,
+ * and hands the result to `shouldInterceptRequest`. Same request,
+ * same freshness, only when it is issued changes. (The document
  * needs no such trip: it comes from the APK, see WebAppAssets.)
  *
- * ## The safety rules
- *
- * This is a credentialed, per-user response. Everything below exists to make
- * sure the response can only ever reach the request it was fetched for:
+ * This is a credentialed, per-user response. Everything below
+ * exists to make sure the response can only ever reach the
+ * request it was fetched for:
  *
  *  - keyed to a fingerprint of the access token it was fetched with, re-checked
  *    against the live token in [take]. An account switch, or a refresh between
@@ -71,22 +73,20 @@ import javax.net.ssl.SSLSocketFactory
  *    a single-retry that absorbs the post-SRP cookie race, and it must run
  *    against a real response, not a stale one.
  *
- * ## `Vary: origin`, the one that could go wrong quietly
+ * Unlike `/`, this endpoint does carry a Vary (the server answers
+ * with `vary: origin`, `access-control-allow-credentials: true`,
+ * `cache-control: no-cache`). The WebView's call is a same-origin
+ * `fetch(..., {credentials:'include'})`, and browsers send no
+ * `Origin` header on a same-origin GET; `HttpURLConnection` sends
+ * none either. The two therefore sit in the same Vary bucket.
+ * **Nothing here may ever set an Origin header**, and if `Vary`
+ * on this endpoint ever grows a header the WebView sends and we
+ * do not, this must match it exactly or stop intercepting.
  *
- * Unlike `/`, this endpoint does carry a Vary (the server answers with `vary:
- * origin`, `access-control-allow-credentials: true`, `cache-control: no-cache`).
- * The WebView's call is a same-origin `fetch(..., {credentials:'include'})`, and
- * browsers send no `Origin` header on a same-origin GET; `HttpURLConnection`
- * sends none either. The two therefore sit in the same Vary bucket. **Nothing
- * here may ever set an Origin header**, and if `Vary` on this endpoint ever
- * grows a header the WebView sends and we do not, this must match it exactly or
- * stop intercepting.
- *
- * ## Failure is always "what happens without this"
- *
- * Every uncertain path returns null and the WebView makes its own request: no
- * prefetch, a different URL, a different token, a non-200, a non-JSON body, a
- * redirect, a body over [MAX_BYTES], or a result older than [MAX_AGE_MS].
+ * Every uncertain path returns null and the WebView makes its own
+ * request: no prefetch, a different URL, a different token, a
+ * non-200, a non-JSON body, a redirect, a body over [MAX_BYTES],
+ * or a result older than [MAX_AGE_MS].
  */
 object AuthMePrefetch {
 

@@ -25,37 +25,37 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Text shared into the app while it was signed out, held until the sign-in that
- * follows.
- *
- * ## Why this exists
+ * Text shared into the app while it was signed out, held until the
+ * sign-in that follows.
  *
  * A share that arrives signed out has to survive the sign-in.
  * [com.pingolin.note.ui.MainActivity] hands off to
- * [com.pingolin.note.ui.auth.AuthActivity], and `AuthActivity.navigateToMain()`
- * starts a bare MainActivity intent carrying no extras, so nothing would replay
- * the payload: the user's own words would be gone, with a login screen in
- * between that made it look like the system had worked.
+ * [com.pingolin.note.ui.auth.AuthActivity], and
+ * `AuthActivity.navigateToMain()` starts a bare MainActivity intent
+ * carrying no extras, so nothing would replay the payload: the
+ * user's own words would be gone, with a login screen in between
+ * that made it look like the system had worked.
  *
- * ## Why a separate encrypted file
+ * Same reasoning as [PendingPushUnregisterStore]: this has to
+ * survive an Activity that finishes itself, a process death while
+ * the user types their password, and the trip through AuthActivity,
+ * so an Activity field cannot hold it. It is the user's own text,
+ * so it is written to a [SecurePrefs]-backed store rather than
+ * plain SharedPreferences, and it lives in its own file so the
+ * logout wipe of `note_session` neither depends on it nor is
+ * complicated by it.
  *
- * Same reasoning as [PendingPushUnregisterStore]: this has to survive an
- * Activity that finishes itself, a process death while the user types their
- * password, and the trip through AuthActivity, so an Activity field cannot hold
- * it. It is the user's own text, so it is written to an [SecurePrefs]-backed
- * store rather than plain SharedPreferences, and it lives in its own file so the
- * logout wipe of `note_session` neither depends on it nor is complicated by it.
+ * A share that is never claimed must not surface days later
+ * attached to whatever account signs in next. [TTL_MS] is
+ * deliberately short: this exists to bridge one sign-in, not to be
+ * a drafts folder. Anything older is dropped on read, and reading
+ * is destructive ([take]) so the same clipping cannot be replayed
+ * twice.
  *
- * ## Why a TTL
- *
- * A share that is never claimed must not surface days later attached to whatever
- * account signs in next. [TTL_MS] is deliberately short: this exists to bridge
- * one sign-in, not to be a drafts folder. Anything older is dropped on read, and
- * reading is destructive ([take]) so the same clipping cannot be replayed twice.
- *
- * The clock is wall time, not [SystemClock.elapsedRealtime]: the record has to
- * outlive a reboot, and elapsed-realtime resets there, which would make every
- * stashed share look brand new after a restart.
+ * The clock is wall time, not [SystemClock.elapsedRealtime]: the
+ * record has to outlive a reboot, and elapsed-realtime resets
+ * there, which would make every stashed share look brand new after
+ * a restart.
  */
 @Singleton
 class PendingShareStore @Inject constructor(

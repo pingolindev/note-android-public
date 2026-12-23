@@ -63,6 +63,10 @@ interface NoteApi {
         // plain `updated_at > since`.
         @Query("since_id") sinceId: String? = null,
         @Query("limit") limit: Int = 100,
+        // The server's time of this device's last complete pull, or "none": the answer then says
+        // which of the account's items were deleted for good since (SyncRepository). Null → omitted,
+        // and the answer is the one a pull always got.
+        @Query("purged_since") purgedSince: String? = null,
     ): Response<ApiResponse<SyncPullResponse>>
 
     @POST("api/v1/sync/push")

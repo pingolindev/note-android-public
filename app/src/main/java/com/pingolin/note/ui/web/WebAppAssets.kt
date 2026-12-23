@@ -21,34 +21,34 @@ package com.pingolin.note.ui.web
 /**
  * Where each request for the note web app is answered from.
  *
- * ## The app shell comes from the APK, always
+ * The web app's own code (the document, its scripts, styles, WASM,
+ * workers, fonts) is served only from the copy bundled into the APK
+ * at build time, online or not. That code receives this device's
+ * E2EE keys at document start (WebAppKeyHandoff), so it has to be
+ * code that shipped through the store-reviewed binary. Loading it
+ * live from the note origin whenever there is a network would hand
+ * the vault, sharing and signing keys to whatever the server, the
+ * CDN, or anything in front of them returned on a given launch, with
+ * no app update and nothing visible.
  *
- * The web app's own code (the document, its scripts, styles, WASM, workers,
- * fonts) is served only from the copy bundled into the APK at build time,
- * online or not. That code receives this device's E2EE keys at document start
- * (WebAppKeyHandoff), so it has to be code that shipped through the
- * store-reviewed binary. Loading it live from the note origin whenever there is
- * a network would hand the vault, sharing and signing keys to whatever the
- * server, the CDN, or anything in front of them returned on a given launch,
- * with no app update and nothing visible.
+ * The cost is deliberate: a web change reaches Android through an
+ * app update (each APK build bundles the current web editor), and
+ * the bundled page talks to whatever API the server runs, so the
+ * server keeps backward compatibility with bundles still in the
+ * field.
  *
- * The cost is deliberate: a web change reaches Android through an app update
- * (each APK build bundles the current web editor), and the bundled page talks
- * to whatever API the server runs, so the server keeps backward compatibility
- * with bundles still in the field.
+ * `/api/…` goes to the network: the note backend and, through the
+ * same origin, auth. So do WebSockets (never intercepted), R2 object
+ * URLs and the account portal (other hosts). A request for anything
+ * else on our origin that the bundle does not have is answered 404
+ * from here: falling through to the network would let the server add
+ * code to the page after all.
  *
- * ## Only the API leaves the device
- *
- * `/api/…` goes to the network: the note backend and, through the same origin,
- * auth. So do WebSockets (never intercepted), R2 object URLs and the account
- * portal (other hosts). A request for anything else on our origin that the
- * bundle does not have is answered 404 from here: falling through to the
- * network would let the server add code to the page after all.
- *
- * The requests keep their real origin. A `WebResourceResponse` returned from
- * `shouldInterceptRequest` is treated as having come from the requested URL, so
- * `localStorage`, the same-origin `/api/v1` base and the account-portal key
- * handoff are all unaffected. Serving the same files from `file://` or an
+ * The requests keep their real origin. A `WebResourceResponse`
+ * returned from `shouldInterceptRequest` is treated as having come
+ * from the requested URL, so `localStorage`, the same-origin
+ * `/api/v1` base and the account-portal key handoff are all
+ * unaffected. Serving the same files from `file://` or an
  * asset-loader origin would break all three at once.
  */
 object WebAppAssets {

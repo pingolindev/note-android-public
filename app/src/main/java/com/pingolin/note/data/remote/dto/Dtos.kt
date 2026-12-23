@@ -153,6 +153,13 @@ data class SyncPullResponse(
     // backend that omits the field decodes safely (→ plain `updated_at > since`).
     @SerializedName("cursor_id") val cursorId: String? = null,
     @SerializedName("has_more") val hasMore: Boolean,
+    // Only for a pull that sent `purged_since`, and not on the server's fast path. The server's time
+    // when it read its records: the next `purged_since`, once every page of the pull is read.
+    @SerializedName("server_time") val serverTime: String? = null,
+    // The account's own items deleted for good since `purged_since`.
+    val purged: List<String>? = null,
+    // A record this device may need is no longer kept: a full pull, then drop what it did not return.
+    val reconcile: Boolean? = null,
 )
 
 data class SyncPushResponse(

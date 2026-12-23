@@ -37,8 +37,8 @@ Usage:
     MOBILE_SDK_DIR=/path/to/mobile-sdk ./licenses/collect-native-licenses.py
 
 With neither flag nor environment variable, the mobile-sdk checkout is assumed
-to sit beside this repository, which is the layout the README documents and the
-one the crates' own path-dependencies already require.
+to sit beside this repository, the layout the crates' own path-dependencies
+already require.
 
 Requires `cargo` on PATH. Resolution is offline: everything needed is in the
 checked-in Cargo.lock files, so this neither builds nor downloads anything.

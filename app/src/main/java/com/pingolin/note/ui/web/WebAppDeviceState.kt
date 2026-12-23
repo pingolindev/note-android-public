@@ -22,38 +22,38 @@ import com.pingolin.note.util.SessionManager
 import org.json.JSONObject
 
 /**
- * The device-local settings snapshot handed to the web Settings panel.
+ * The device-local settings snapshot handed to the web
+ * Settings panel.
  *
- * ## Why the page needs this at all
+ * App lock, screenshot blocking, push transport and
+ * notification detail cannot live inside the page: they need
+ * Keychain/BiometricPrompt, FLAG_SECURE and the push
+ * registrar. So they live on the native settings screen.
  *
- * App lock, screenshot blocking, push transport and notification detail
- * cannot live inside the page: they need Keychain/BiometricPrompt,
- * FLAG_SECURE and the push registrar. So they live on the native settings
- * screen.
+ * This snapshot lets the panel list them as real rows showing
+ * their real values, rather than one button that says nothing
+ * about what is behind it, and deep-link into the native
+ * screen only when the person wants to change one.
  *
- * This snapshot lets the panel list them as real rows showing their real
- * values, rather than one button that says nothing about what is behind
- * it, and deep-link into the native screen only when the person wants to
- * change one.
+ * A **push, never a pull**, exactly like [WebAppKeyHandoff]:
+ * no `@JavascriptInterface` is exposed, so the page has
+ * nothing to call. The shell writes the object and returns,
+ * against the same single-origin allowlist, so the account
+ * portal and every other origin the WebView visits never
+ * receive it.
  *
- * ## What this must never become
+ * It is also **read-only state, never a control surface**.
+ * Every write still happens on the native screen behind the
+ * PIN/biometric prompt it already uses. That is deliberate:
+ * `shouldOverrideUrlLoading` fires for any origin loaded in
+ * this WebView, so a scheme that could switch app lock off
+ * would be a capability handed to every page the WebView ever
+ * shows. The deep link can only ever open a screen.
  *
- * A **push, never a pull**, exactly like [WebAppKeyHandoff]: no
- * `@JavascriptInterface` is exposed, so the page has nothing to call. The
- * shell writes the object and returns, against the same single-origin
- * allowlist, so the account portal and every other origin the WebView visits
- * never receive it.
- *
- * It is also **read-only state, never a control surface**. Every write
- * still happens on the native screen behind the PIN/biometric prompt it
- * already uses. That is deliberate: `shouldOverrideUrlLoading` fires for
- * any origin loaded in this WebView, so a scheme that could switch
- * app lock off would be a capability handed to every page the
- * WebView ever shows. The deep link can only ever open a screen.
- *
- * Values are display-ready strings built here rather than in the page: the
- * page has no business knowing that `AUTO_LOCK_1_MIN` is 60000, and
- * duplicating the mapping in TypeScript is how the two drift apart.
+ * Values are display-ready strings built here rather than in
+ * the page: the page has no business knowing that
+ * `AUTO_LOCK_1_MIN` is 60000, and duplicating the mapping in
+ * TypeScript is how the two drift apart.
  */
 object WebAppDeviceState {
 

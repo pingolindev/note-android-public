@@ -36,28 +36,28 @@ import org.junit.runner.RunWith
 /**
  * The share-into-app path, fired repeatedly.
  *
- * ## Why a loop
+ * The second share, the one that arrives while the app is already
+ * in a task, must deliver its payload just like the first, with
+ * MainActivity running and WebAppActivity receiving `onNewIntent`
+ * every time. A screenshot plus a `uiautomator` dump taken after
+ * a fixed sleep cannot show that reliably, because the WebView's
+ * accessibility tree lags.
  *
- * The second share, the one that arrives while the app is already in a task,
- * must deliver its payload just like the first, with MainActivity running and
- * WebAppActivity receiving `onNewIntent` every time. A screenshot plus a
- * `uiautomator` dump taken after a fixed sleep cannot show that reliably,
- * because the WebView's accessibility tree lags.
+ * So this test makes the claim testable rather than observable:
+ * it asserts on the shell's own state, which cannot lag. It loops
+ * rather than running twice because a race that hits around one
+ * time in four would slip past two iterations about half the
+ * time. Ten brings that to roughly one run in sixteen.
  *
- * So this test makes the claim testable rather than observable: it asserts on
- * the shell's own state, which cannot lag. It loops rather than running twice
- * because a race that hits around one time in four would slip past two
- * iterations about half the time. Ten brings that to roughly one run in sixteen.
+ * A change to launch modes, or to the MainActivity trampoline,
+ * cannot quietly break the second delivery without this going
+ * red.
  *
- * A change to launch modes, or to the MainActivity trampoline, cannot quietly
- * break the second delivery without this going red.
- *
- * ## What it asserts
- *
- * The signed-out branch, because that one IS deterministic:
+ * It asserts the signed-out branch, because that one is deterministic:
  * `MainActivity.onCreate` must read `EXTRA_TEXT` before it returns to
- * AuthActivity, or the payload is never extracted at all. The store is the
- * observable consequence, text in, text held, and held exactly once.
+ * AuthActivity, or the payload is never extracted at all. The store is
+ * the observable consequence, text in, text held, and held exactly
+ * once.
  */
 @RunWith(AndroidJUnit4::class)
 @MediumTest

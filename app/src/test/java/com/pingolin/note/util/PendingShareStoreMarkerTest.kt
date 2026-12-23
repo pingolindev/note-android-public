@@ -33,20 +33,20 @@ import org.robolectric.annotation.Config
  * The plain "is anything stashed" marker that keeps the encrypted
  * `note_pending_share` store off the launch path.
  *
- * ## Why these three cases and not a round trip
+ * A round trip would have to open the encrypted store, which needs the
+ * Android Keystore, and there is none under Robolectric. The round trip
+ * is covered on a real device by `ShareIntentRepeatInstrumentedTest`.
+ * What is tested here is the part that cannot be covered there without
+ * contriving an upgrade: that an absent marker is not mistaken for
+ * "empty".
  *
- * A round trip would have to open the encrypted store, which needs the Android
- * Keystore, and there is none under Robolectric. The round trip is covered on a
- * real device by `ShareIntentRepeatInstrumentedTest`. What is tested here is the
- * part that cannot be covered there without contriving an upgrade: that an
- * absent marker is not mistaken for "empty".
- *
- * That distinction is the whole safety argument. An install upgrading from a
- * build without the marker can have a draft already sitting in the encrypted
- * file with nothing recorded in plain prefs. If absent read as empty, [take]
- * would short-circuit and the user's shared text would be stranded forever, the
- * exact failure [PendingShareStore] exists to prevent. Absent must fall through
- * to the encrypted store, pay the open once, and record the answer.
+ * That distinction is the whole safety argument. An install upgrading
+ * from a build without the marker can have a draft already sitting in the
+ * encrypted file with nothing recorded in plain prefs. If absent read as
+ * empty, [take] would short-circuit and the user's shared text would be
+ * stranded forever, the exact failure [PendingShareStore] exists to
+ * prevent. Absent must fall through to the encrypted store, pay the open
+ * once, and record the answer.
  */
 /*
  * `sdk = [35]`, matching the other Robolectric tests here: the app targets 36

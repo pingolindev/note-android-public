@@ -29,36 +29,36 @@ import org.junit.Test
 /**
  * Records what a real cold launch of Note actually touches.
  *
- * ## The journey
+ * The journey: cold start → MainActivity's session gate → WebAppActivity →
+ * the WebView provider coming up → the shell's setup → a document in the
+ * WebView. That is the stretch measured at ~1,150ms on a slow phone before a
+ * single byte of the web app is requested, and essentially all of it is
+ * class loading and interpretation that a profile turns into AOT-compiled
+ * code.
  *
- * Cold start → MainActivity's session gate → WebAppActivity → the WebView
- * provider coming up → the shell's setup → a document in the WebView. That is
- * the stretch measured at ~1,150ms on a slow phone before a single byte of the
- * web app is requested, and essentially all of it is class loading and
- * interpretation that a profile turns into AOT-compiled code.
+ * It stops once the WebView has content. Everything past that is
+ * Chromium's own work and the web app's JavaScript; ART compiles
+ * neither, so a baseline profile cannot help there.
  *
- * It stops once the WebView has content. Everything past that is Chromium's own
- * work and the web app's JavaScript; ART compiles neither, so a baseline
- * profile cannot help there.
+ * It signs in first. A signed-out launch stops at AuthActivity and
+ * never constructs WebAppActivity, the retained WebView, the key
+ * handoff or the document prefetch. On a dev build that still happens
+ * to record the WebView provider load, because NoteApplication turns on
+ * web-contents debugging for dev flavours and that pulls the provider
+ * in, but prod does not, so on the build that actually ships, a
+ * signed-out recording would miss the provider load entirely. Since one
+ * profile is merged into every variant, it has to be recorded on the
+ * journey prod takes.
  *
- * ## Why it signs in, and why that is not gratuitous
+ * The sign-in happens at most once per generation run, not once per
+ * iteration: app data survives between iterations, so only the first
+ * finds a login screen. That matters: the auth server caps an
+ * account's concurrent sessions (at 10) and evicts the oldest, so a
+ * login per iteration would quietly sign this account out elsewhere
+ * and surface as unrelated flake.
  *
- * A signed-OUT launch stops at AuthActivity and never constructs
- * WebAppActivity, the retained WebView, the key handoff or the document
- * prefetch. On a DEV build that still happens to record the WebView provider
- * load, because NoteApplication turns on web-contents debugging for dev
- * flavours and that pulls the provider in, but PROD does not, so on the build
- * that actually ships, a signed-out recording would miss the provider load
- * entirely. Since one profile is merged into every variant, it has to be
- * recorded on the journey prod takes.
- *
- * The sign-in happens at most once per generation run, not once per iteration:
- * app data survives between iterations, so only the first finds a login screen.
- * That matters: the auth server caps an account's concurrent sessions (at 10)
- * and evicts the oldest, so a login per iteration would quietly sign this
- * account out elsewhere and surface as unrelated flake.
- *
- * Credentials come from instrumentation arguments so nothing lands in the repo:
+ * Credentials come from instrumentation arguments so nothing lands in
+ * the repo:
  *
  * ```
  * ANDROID_SERIAL=<device> ./gradlew :app:generateBaselineProfile \

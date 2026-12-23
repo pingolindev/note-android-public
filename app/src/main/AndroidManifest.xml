@@ -104,10 +104,8 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.PingolinNote" />
 
-        <!-- There is no native import Activity: import runs in the page (Settings
-             → Import notes). The parsers and ImportRepository are deliberately
-             part of the app: they are unit-tested and encode provider-specific
-             behaviour, and BackupFormat is used by SettingsViewModel's export. -->
+        <!-- There is no native import: import runs in the page. BackupFormat
+             (importer/) is what SettingsViewModel's export writes. -->
 
         <!-- Widget configuration activity -->
         <activity

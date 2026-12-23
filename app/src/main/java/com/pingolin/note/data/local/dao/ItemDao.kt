@@ -18,6 +18,7 @@
 
 package com.pingolin.note.data.local.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -27,6 +28,13 @@ import androidx.room.Update
 import com.pingolin.note.data.local.entity.ItemEntity
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
+
+/** A row's id, owner and last change on the server (epoch millis), as a reconcile with the server reads them. */
+data class ItemOwner(
+    val id: String,
+    @ColumnInfo(name = "user_id") val userId: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
 
 @Dao
 interface ItemDao {
@@ -482,6 +490,18 @@ interface ItemDao {
     /** All active (non-deleted) notes for export */
     @Query("SELECT * FROM items WHERE deleted = 0 AND item_type = 1 ORDER BY updated_at DESC")
     suspend fun getAllActiveNotes(): List<ItemEntity>
+
+    /** Delete rows outright: items the server deleted for good (SyncRepository). At most 999 ids. */
+    @Query("DELETE FROM items WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>): Int
+
+    /** Every row with nothing waiting for the server: neither a create, nor an edit, nor a delete. */
+    @Query("SELECT id, user_id, updated_at FROM items WHERE is_dirty = 0")
+    suspend fun getSettledOwners(): List<ItemOwner>
+
+    /** Trashed rows with nothing waiting for the server whose last change on it is before :cutoff. */
+    @Query("SELECT id FROM items WHERE deleted = 1 AND is_dirty = 0 AND updated_at < :cutoff")
+    suspend fun getExpiredTrashIds(cutoff: Long): List<String>
 
     // is_dirty = 0: never hard-delete a tombstone whose delete hasn't reached
     // the server yet (device offline for the whole retention window), purging

@@ -75,6 +75,9 @@ class SyncRepositoryTest {
     /** Hoisted for the acceptance-prune tests; a relaxed no-op everywhere else. */
     private lateinit var notebookInvites: NotebookInvites
 
+    /** Hoisted so the tests of items deleted for good can see their alarms go; relaxed. */
+    private lateinit var reminderScheduler: ReminderScheduler
+
     @Before
     fun setup() {
         MockKAnnotations.init(this)
@@ -141,6 +144,14 @@ class SyncRepositoryTest {
 
         userMetadata = io.mockk.mockk<UserMetadataStore>(relaxed = true)
         notebookInvites = io.mockk.mockk<NotebookInvites>(relaxed = true)
+        reminderScheduler = io.mockk.mockk<ReminderScheduler>(relaxed = true)
+
+        // Items deleted for good: no server time kept yet, and nothing to drop, unless a test says so.
+        every { sessionManager.getPurgedSince() } returns null
+        every { sessionManager.setPurgedSince(any()) } just Runs
+        coEvery { itemDao.deleteByIds(any()) } answers { firstArg<List<String>>().size }
+        coEvery { itemDao.getSettledOwners() } returns emptyList()
+        coEvery { itemDao.getExpiredTrashIds(any()) } returns emptyList()
 
         repository = SyncRepository(
             // Relaxed: pull() asks it to load first, and a strict mock would
@@ -152,9 +163,8 @@ class SyncRepositoryTest {
             // The legacy-notebook sweep runs at the end of sync(); relaxed so
             // it is a no-op here rather than the subject of these tests.
             javax.inject.Provider { io.mockk.mockk<NotebookRepository>(relaxed = true) },
-            // Relaxed no-op: sync()'s tail reconciles reminders best-effort,
-            // and none of these tests are about alarms.
-            io.mockk.mockk<ReminderScheduler>(relaxed = true),
+            // Relaxed: sync()'s tail reconciles reminders best-effort.
+            reminderScheduler,
             javax.inject.Provider { notebookInvites },
             userMetadata,
         )
@@ -199,14 +209,14 @@ class SyncRepositoryTest {
         coVerify { repo.retryDeletedItems() }
         // Push-only: no inbox refresh and no /sync/pull (those belong to sync()).
         coVerify(exactly = 0) { sharesInbox.refresh() }
-        coVerify(exactly = 0) { noteApi.syncPull(any(), any(), any()) }
+        coVerify(exactly = 0) { noteApi.syncPull(any(), any(), any(), any()) }
     }
 
     @Test
     fun `sync_noDirtyItems_pushesZero`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(100, 0) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -229,7 +239,7 @@ class SyncRepositoryTest {
         )
         coEvery { itemDao.clearDirtyFlagsIfUnchanged(any()) } returns listOf("1")
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -274,7 +284,7 @@ class SyncRepositoryTest {
             500, "Server error".toResponseBody()
         )
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -303,7 +313,7 @@ class SyncRepositoryTest {
         )
         coEvery { itemDao.clearDirtyFlagsIfUnchanged(any()) } returns listOf("own-1")
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -337,7 +347,7 @@ class SyncRepositoryTest {
         // the one we sent.
         coEvery { itemDao.clearDirtyFlagsIfUnchanged(any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -381,7 +391,7 @@ class SyncRepositoryTest {
             contentSize = 100,
         )
 
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(remoteItem),
                 cursor = null,
@@ -423,7 +433,7 @@ class SyncRepositoryTest {
             contentSize = 100,
         )
 
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(remoteItem),
                 cursor = null,
@@ -465,7 +475,7 @@ class SyncRepositoryTest {
             contentSize = 10,
         )
 
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(remoteItem),
                 cursor = null,
@@ -484,7 +494,7 @@ class SyncRepositoryTest {
     fun `sync_pullNoItems_doesNotNotifyWidgets`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -503,7 +513,7 @@ class SyncRepositoryTest {
     fun `sync_inboxRefreshRemovedRows_pullNoItems_notifiesWidgets`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         every { sharesInbox.rowsRemoved } returns 2L
@@ -542,7 +552,7 @@ class SyncRepositoryTest {
     fun `the widgets are told of removed rows when the refresh that removed them then failed`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { sharesInbox.refresh() } throws RuntimeException("materialise failed")
@@ -563,7 +573,7 @@ class SyncRepositoryTest {
     fun `a removal is announced once, and the next one again`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -582,7 +592,7 @@ class SyncRepositoryTest {
     fun `a widget update that fails does not stop the sync that follows`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         every { sharesInbox.rowsRemoved } returns 1L
@@ -590,7 +600,7 @@ class SyncRepositoryTest {
 
         repository.sync()
 
-        coVerify(exactly = 1) { noteApi.syncPull(any(), any(), any()) }
+        coVerify(exactly = 1) { noteApi.syncPull(any(), any(), any(), any()) }
     }
 
     /** A sync cancelled after its refresh removed rows still tells the widgets. */
@@ -606,7 +616,7 @@ class SyncRepositoryTest {
         }
 
         verify(exactly = 1) { com.pingolin.note.widget.WidgetUpdateHelper.notifyDataChanged(appContext) }
-        coVerify(exactly = 0) { noteApi.syncPull(any(), any(), any()) }
+        coVerify(exactly = 0) { noteApi.syncPull(any(), any(), any(), any()) }
     }
 
     // =============================================================================
@@ -622,7 +632,7 @@ class SyncRepositoryTest {
     fun `sync_rereadsTheInboxAfterThePull_andTellsTheWidgets_whenAnInvitationWasAnswered`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { sharesInbox.refreshIfAnswersChanged() } returns true
@@ -631,7 +641,7 @@ class SyncRepositoryTest {
 
         coVerifyOrder {
             sharesInbox.refresh()
-            noteApi.syncPull(any(), any(), any())
+            noteApi.syncPull(any(), any(), any(), any())
             sharesInbox.refreshIfAnswersChanged()
         }
         verify(exactly = 1) { com.pingolin.note.widget.WidgetUpdateHelper.notifyDataChanged(appContext) }
@@ -641,7 +651,7 @@ class SyncRepositoryTest {
     fun `sync_noAnswerSinceTheRefresh_tellsTheWidgetsNothing`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -655,7 +665,7 @@ class SyncRepositoryTest {
     fun `sync_aFailedRereadOfTheInbox_doesNotFailTheSync_andStillAnnouncesRemovedRows`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         // The re-read took a row out (an acceptance that was taken back) and then failed.
@@ -691,7 +701,7 @@ class SyncRepositoryTest {
         val key = ByteArray(32) { 3 }
         every { sharesInbox.getContentKey("remote-shown") } returns key
         every { noteCrypto.decryptNoteWithContentKeyV2(any(), any(), key, "remote-shown") } returns """{"title":"shown"}"""
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = listOf(theirs, alsoTheirs), cursor = null, hasMore = false))
         )
         val written = mutableListOf<List<ItemEntity>>()
@@ -725,7 +735,7 @@ class SyncRepositoryTest {
         val known = createRemoteItemDto("theirs-known").copy(userId = them)
         val knownRow = createTestEntity("theirs-known").copy(userId = them, decryptedContent = """{"title":"kept"}""", isDirty = false)
         coEvery { itemDao.getByIds(any()) } returns listOf(knownRow)
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = listOf(unopened, mine, known), cursor = null, hasMore = false))
         )
         val written = mutableListOf<List<ItemEntity>>()
@@ -751,7 +761,7 @@ class SyncRepositoryTest {
         val key = ByteArray(32) { 5 }
         every { sharesInbox.getContentKey("theirs-opened") } returns key
         every { noteCrypto.decryptNoteWithContentKeyV2(any(), any(), key, "theirs-opened") } returns """{"title":"opened"}"""
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = listOf(createRemoteItemDto("theirs-opened").copy(userId = them)), cursor = null, hasMore = false))
         )
         val written = mutableListOf<List<ItemEntity>>()
@@ -772,7 +782,7 @@ class SyncRepositoryTest {
         every { sessionManager.getUserId() } returns me
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         val keptAway = createTestEntity("kept-away").copy(userId = "22222222-2222-4222-8222-222222222222", decryptedContent = null)
@@ -800,7 +810,7 @@ class SyncRepositoryTest {
         coEvery { itemDao.getMaxUpdatedAt() } returns 0L
         val mine = createRemoteItemDto("mine-1").copy(userId = me.uppercase())
         every { sharesInbox.isKeptAway(any()) } returns true
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = listOf(mine), cursor = null, hasMore = false))
         )
         val written = mutableListOf<List<ItemEntity>>()
@@ -823,7 +833,7 @@ class SyncRepositoryTest {
         val page1Item = createRemoteItemDto("remote-1")
         val page2Item = createRemoteItemDto("remote-2")
 
-        coEvery { noteApi.syncPull(since = any(), limit = 100) } returnsMany listOf(
+        coEvery { noteApi.syncPull(since = any(), limit = 100, purgedSince = any()) } returnsMany listOf(
             Response.success(ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(page1Item), cursor = "cursor-1", hasMore = true,
             ))),
@@ -851,7 +861,7 @@ class SyncRepositoryTest {
         coEvery { itemDao.getMaxUpdatedAt() } returns 0L
 
         val remoteItem = createRemoteItemDto("remote-1")
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(remoteItem), cursor = null, hasMore = false,
             ))
@@ -880,7 +890,7 @@ class SyncRepositoryTest {
     fun `sync_returnsCorrectSyncResult`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -951,7 +961,7 @@ class SyncRepositoryTest {
             notebookId = null,
             contentSize = 20,
         )
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(serverCopy), cursor = null, hasMore = false,
             ))
@@ -975,7 +985,7 @@ class SyncRepositoryTest {
     fun `sync_refreshesInboxBeforePulling`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -999,7 +1009,7 @@ class SyncRepositoryTest {
     private fun stubAnEmptyPull() {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
     }
@@ -1070,14 +1080,14 @@ class SyncRepositoryTest {
         coEvery { sharesInbox.refresh() } throws RuntimeException("inbox down")
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
         val result = repository.sync()
 
         assertEquals(0, result.pulled)
-        coVerify { noteApi.syncPull(any(), any(), any()) }
+        coVerify { noteApi.syncPull(any(), any(), any(), any()) }
     }
 
     // --- metadata (item_type=10): the DISPLAY path
@@ -1121,7 +1131,7 @@ class SyncRepositoryTest {
         // Two metadata rows, newest first, the reverse of the
         // server's order. A loop that applies each row as it meets
         // it ends up holding the older one.
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(
                     metadataDto("meta-new", "2024-03-01T00:00:00.000Z", """{"notebooks":[{"id":"nb-newest"}]}"""),
@@ -1149,7 +1159,7 @@ class SyncRepositoryTest {
         coEvery { itemDao.getMaxUpdatedAt() } returns 0L
         coEvery { itemDao.upsertAll(any()) } just Runs
 
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(
                     metadataDto("meta-1", "2024-02-01T00:00:00.000Z", """{"notebooks":[{"id":"nb-1"}]}""", deleted = true),
@@ -1175,7 +1185,7 @@ class SyncRepositoryTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns 0L
         coEvery { itemDao.upsertAll(any()) } just Runs
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(createRemoteItemDto("note-1")), cursor = null, hasMore = false,
             ))
@@ -1207,7 +1217,7 @@ class SyncRepositoryTest {
 
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -1235,7 +1245,7 @@ class SyncRepositoryTest {
 
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -1253,7 +1263,7 @@ class SyncRepositoryTest {
         coEvery { itemDao.getMaxUpdatedAt() } returns 0L
         coEvery { itemDao.getByIds(listOf("dirty-1")) } returns listOf(createTestEntity("dirty-1", isDirty = true))
 
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(
                 items = listOf(createRemoteItemDto("dirty-1")), cursor = null, hasMore = false,
             ))
@@ -1287,7 +1297,7 @@ class SyncRepositoryTest {
 
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns null
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
 
@@ -1364,7 +1374,7 @@ class SyncRepositoryTest {
         val stuck = stuckRow("n1")
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns stuck.updatedAt.toEpochMilli()
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { itemDao.getUndecryptedItems() } returns listOf(stuck)
@@ -1387,7 +1397,7 @@ class SyncRepositoryTest {
         // the repair does not re-download the library to fix a local
         // decrypt.
         coVerify(exactly = 1) {
-            noteApi.syncPull(Instant.ofEpochMilli(stuck.updatedAt.toEpochMilli()).toString(), any(), any())
+            noteApi.syncPull(Instant.ofEpochMilli(stuck.updatedAt.toEpochMilli()).toString(), any(), any(), any())
         }
     }
 
@@ -1401,7 +1411,7 @@ class SyncRepositoryTest {
         val stuck = stuckRow("n1")
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns stuck.updatedAt.toEpochMilli()
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.error(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.error(
             503, "unavailable".toResponseBody(null)
         )
         coEvery { itemDao.getUndecryptedItems() } returns listOf(stuck)
@@ -1423,7 +1433,7 @@ class SyncRepositoryTest {
     fun `sync_noUndecryptedRows_doesNoRecoveryWork`() = runTest {
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns 1_000L
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { itemDao.getUndecryptedItems() } returns emptyList()
@@ -1444,7 +1454,7 @@ class SyncRepositoryTest {
         val dirty = stuckRow("n1", isDirty = true)
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns dirty.updatedAt.toEpochMilli()
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { itemDao.getUndecryptedItems() } returns listOf(dirty)
@@ -1482,7 +1492,7 @@ class SyncRepositoryTest {
         )
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns legacy.updatedAt.toEpochMilli()
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { itemDao.getUndecryptedItems() } returns listOf(legacy)
@@ -1514,7 +1524,7 @@ class SyncRepositoryTest {
         )
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns legacy.updatedAt.toEpochMilli()
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { itemDao.getUndecryptedItems() } returns listOf(legacy)
@@ -1538,7 +1548,7 @@ class SyncRepositoryTest {
         val stuck = stuckRow("n1")
         coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
         coEvery { itemDao.getMaxUpdatedAt() } returns stuck.updatedAt.toEpochMilli()
-        coEvery { noteApi.syncPull(any(), any(), any()) } returns Response.success(
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns Response.success(
             ApiResponse(success = true, data = SyncPullResponse(items = emptyList(), cursor = null, hasMore = false))
         )
         coEvery { itemDao.getUndecryptedItems() } returns listOf(stuck)
@@ -1550,5 +1560,160 @@ class SyncRepositoryTest {
         repo.sync()
 
         coVerify(exactly = 0) { itemDao.upsertAll(any()) }
+    }
+
+    // =============================================================================
+    // Items deleted for good on another device
+    // =============================================================================
+
+    private val me = "0e0e0e0e-0000-4000-8000-00000000000e"
+    private val someoneElse = "22222222-2222-4222-8222-222222222222"
+    private val serverTime = "2026-12-22T08:00:00.000001Z"
+    /** A change the server made long before [serverTime]. */
+    private val longAgo = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()
+
+    private fun pullAnswer(
+        items: List<ItemDto> = emptyList(),
+        hasMore: Boolean = false,
+        serverTime: String? = this.serverTime,
+        purged: List<String>? = emptyList(),
+        reconcile: Boolean? = false,
+    ) = Response.success(ApiResponse(success = true, data = SyncPullResponse(
+        items = items, cursor = if (items.isEmpty()) null else "c1", hasMore = hasMore,
+        serverTime = serverTime, purged = purged, reconcile = reconcile,
+    )))
+
+    @Test
+    fun `sync_purged_leavesTheStoreWithItsAlarmsBeforeThePageRows_andKeepsTheServerTime`() = runTest {
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns 1_000L
+        every { cryptoManager.decryptNote(any(), any()) } returns """{"title":"Kept"}"""
+        coEvery { itemDao.upsertAll(any()) } just Runs
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns
+            pullAnswer(items = listOf(createRemoteItemDto("kept-1")), purged = listOf("gone-1"))
+
+        repository.sync()
+
+        coVerifyOrder {
+            itemDao.deleteByIds(listOf("gone-1"))
+            reminderScheduler.forgetNote("gone-1")
+            itemDao.upsertAllPreservingDirty(any())
+        }
+        verify { sessionManager.setPurgedSince(serverTime) }
+        verify { com.pingolin.note.widget.WidgetUpdateHelper.notifyDataChanged(any()) }
+    }
+
+    @Test
+    fun `sync_purged_asksWithNoneFirst_thenWithTheKeptServerTime`() = runTest {
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns 1_000L
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns pullAnswer()
+
+        repository.sync()
+        coVerify { noteApi.syncPull(any(), any(), any(), "none") }
+
+        every { sessionManager.getPurgedSince() } returns serverTime
+        repository.sync()
+        coVerify { noteApi.syncPull(any(), any(), any(), serverTime) }
+    }
+
+    @Test
+    fun `sync_reconcile_aFullPullDropsTheOwnSettledRowsItDidNotReturn_neverAnotherAccounts`() = runTest {
+        every { sessionManager.getUserId() } returns me
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns null
+        every { cryptoManager.decryptNote(any(), any()) } returns """{"title":"Kept"}"""
+        coEvery { itemDao.upsertAll(any()) } just Runs
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns
+            pullAnswer(items = listOf(createRemoteItemDto("kept-1")), reconcile = true)
+        // Rows with something waiting for the server are not settled: the query leaves them out.
+        coEvery { itemDao.getSettledOwners() } returns listOf(
+            com.pingolin.note.data.local.dao.ItemOwner("kept-1", me, longAgo),
+            com.pingolin.note.data.local.dao.ItemOwner("gone-1", me.uppercase(), longAgo),
+            com.pingolin.note.data.local.dao.ItemOwner("shared-1", someoneElse, longAgo),
+        )
+
+        repository.sync()
+
+        coVerify(exactly = 1) { itemDao.deleteByIds(listOf("gone-1")) }
+        verify { sessionManager.setPurgedSince(serverTime) }
+    }
+
+    @Test
+    fun `sync_reconcile_sparesARowTheServerChangedInTheLastTenMinutes`() = runTest {
+        every { sessionManager.getUserId() } returns me
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns null
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns pullAnswer(reconcile = true)
+        val now = Instant.parse(serverTime)
+        // The pull's rows may come from a replica without a change the server confirmed just now.
+        coEvery { itemDao.getSettledOwners() } returns listOf(
+            com.pingolin.note.data.local.dao.ItemOwner("new-1", me, now.minusSeconds(9 * 60).toEpochMilli()),
+            com.pingolin.note.data.local.dao.ItemOwner("gone-1", me, now.minusSeconds(11 * 60).toEpochMilli()),
+        )
+
+        repository.sync()
+
+        coVerify(exactly = 1) { itemDao.deleteByIds(listOf("gone-1")) }
+        coVerify(exactly = 0) { itemDao.deleteByIds(match { "new-1" in it }) }
+    }
+
+    @Test
+    fun `sync_reconcile_aPullThatIsNotFullStartsAFullOne`() = runTest {
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns 5_000L
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns pullAnswer(reconcile = true)
+
+        repository.sync()
+
+        coVerify { noteApi.syncPull(Instant.ofEpochMilli(5_000L).toString(), any(), any(), any()) }
+        coVerify { noteApi.syncPull(Instant.ofEpochMilli(0L).toString(), any(), any(), any()) }
+        coVerify(exactly = 1) { itemDao.getSettledOwners() }
+    }
+
+    @Test
+    fun `sync_reconcile_aFailedPageKeepsNothingAndDropsNothing`() = runTest {
+        every { sessionManager.getUserId() } returns me
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns null
+        every { cryptoManager.decryptNote(any(), any()) } returns """{"title":"Kept"}"""
+        coEvery { itemDao.upsertAll(any()) } just Runs
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returnsMany listOf(
+            pullAnswer(items = listOf(createRemoteItemDto("kept-1")), hasMore = true, reconcile = true),
+            Response.error(503, "".toResponseBody()),
+        )
+
+        repository.sync()
+
+        coVerify(exactly = 0) { itemDao.getSettledOwners() }
+        verify(exactly = 0) { sessionManager.setPurgedSince(any()) }
+    }
+
+    @Test
+    fun `sync_trashPastItsThirtyDaysGoesByTheServersTime`() = runTest {
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns 1_000L
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns pullAnswer()
+        val cutoff = Instant.parse(serverTime).minus(java.time.Duration.ofDays(30)).toEpochMilli()
+        coEvery { itemDao.getExpiredTrashIds(cutoff) } returns listOf("old-trash")
+
+        repository.sync()
+
+        coVerify { itemDao.deleteByIds(listOf("old-trash")) }
+    }
+
+    @Test
+    fun `sync_reconcile_nothingIsDroppedByInferenceWhenTheServerDoesNotAsk`() = runTest {
+        every { sessionManager.getUserId() } returns me
+        coEvery { itemDao.getDirtyItemsPaged(any(), any()) } returns emptyList()
+        coEvery { itemDao.getMaxUpdatedAt() } returns null
+        coEvery { noteApi.syncPull(any(), any(), any(), any()) } returns
+            pullAnswer(serverTime = null, purged = null, reconcile = null)
+
+        repository.sync()
+
+        coVerify(exactly = 0) { itemDao.getSettledOwners() }
+        coVerify(exactly = 0) { itemDao.deleteByIds(any()) }
+        verify(exactly = 0) { sessionManager.setPurgedSince(any()) }
     }
 }

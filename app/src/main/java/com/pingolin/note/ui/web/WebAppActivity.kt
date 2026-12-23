@@ -67,22 +67,22 @@ import javax.inject.Inject
 /**
  * Hosts the Note web editor in a WebView.
  *
- * Why: CodeMirror 6 virtualises (measured flat at ~16ms/keystroke from 300 to
- * 20,000 lines on a slow phone), so the editor stays responsive on large notes.
+ * Why: CodeMirror 6 virtualises (measured flat at ~16ms/keystroke from
+ * 300 to 20,000 lines on a slow phone), so the editor stays responsive
+ * on large notes.
  *
- * ## The session bridge
+ * Native talks to the API with `Authorization: Bearer`; the web app
+ * uses cookies. They are the same credentials: the auth server puts the
+ * very JWT this app already holds into the `auth_token` cookie, and
+ * `/auth/refresh` accepts the refresh token from either the
+ * `X-Refresh-Token` header (mobile) or the `refresh_token` cookie
+ * (web). So the bridge is just: copy what [SessionManager] already has
+ * into the WebView's cookie jar. No second login, no backend change.
  *
- * Native talks to the API with `Authorization: Bearer`; the web app uses
- * cookies. They are the same credentials: the auth server puts the very JWT
- * this app already holds into the `auth_token` cookie, and `/auth/refresh`
- * accepts the refresh token from either the `X-Refresh-Token` header (mobile)
- * or the `refresh_token` cookie (web). So the bridge is just: copy what
- * [SessionManager] already has into the WebView's cookie jar. No second login,
- * no backend change.
- *
- * `COOKIE_DOMAIN` is `.pingolindev.com` / `.pingolin.com`, so one cookie also
- * authenticates `account.`, which is what lets the E2EE client-key handoff
- * (`#ck=`) complete without the user logging in again.
+ * `COOKIE_DOMAIN` is `.pingolindev.com` / `.pingolin.com`, so one
+ * cookie also authenticates `account.`, which is what lets the E2EE
+ * client-key handoff (`#ck=`) complete without the user logging in
+ * again.
  */
 @AndroidEntryPoint
 class WebAppActivity : AppCompatActivity(), com.pingolin.note.storeage.StoreAgeCheck.Host {

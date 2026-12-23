@@ -179,6 +179,12 @@ class ReminderScheduler @Inject constructor(
         }
     }
 
+    /** The note is gone for good: its alarm is disarmed, and its reminders leave the local table. */
+    suspend fun forgetNote(itemId: String) {
+        cancel(itemId)
+        reminderDao.deleteForItem(itemId)
+    }
+
     private fun cancel(itemId: String) {
         val alarmManager =
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

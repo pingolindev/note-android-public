@@ -34,11 +34,11 @@ import org.json.JSONObject
  * same account two different answers depending on which device the user
  * picked, and neither could be read back.
  *
- * What it deliberately does not carry
- *   Attachment bytes (object storage, up to 100MB a user); the manifest names
- *   them so a restore can say what it could not bring back. And cached share
- *   recipient keys, because a key that has rotated since would wrap future notes
- *   for whoever held it; recipients are looked up fresh.
+ * It does not carry attachment bytes (object storage, up to 100MB a user);
+ * the manifest names them so a restore can say what it could not bring back.
+ * Nor cached share recipient keys, because a key that has rotated since
+ * would wrap future notes for whoever held it; recipients are looked up
+ * fresh.
  */
 object BackupFormat {
 

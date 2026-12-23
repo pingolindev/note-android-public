@@ -28,16 +28,16 @@ import org.junit.Test
  * to `gmsImplementation` in app/build.gradle.kts, so anything in `src/main` that
  * names them does not exist on the libre variant's classpath.
  *
- * Why a test and not a convention
- *   The libre flavour's whole value is the absence of these artifacts, and the
- *   natural way to use FCM is to call `FirebaseMessaging.getInstance()` at the
- *   point you need it, which compiles fine, because the person adding it is
- *   almost certainly building a gms variant. The break then surfaces only when
- *   someone assembles libre, which may be days later, as an unresolved reference
- *   in a file that looks nothing like the change that caused it.
+ * The libre flavour's whole value is the absence of these artifacts, and
+ * the natural way to use FCM is to call `FirebaseMessaging.getInstance()`
+ * at the point you need it, which compiles fine, because the person adding
+ * it is almost certainly building a gms variant. The break then surfaces
+ * only when someone assembles libre, which may be days later, as an
+ * unresolved reference in a file that looks nothing like the change that
+ * caused it.
  *
- *   This runs in both flavours (it lives in `src/test`, not `src/testLibre`), so
- *   the gms build that introduced the import is the one that fails.
+ * This runs in both flavours (it lives in `src/test`, not `src/testLibre`), so
+ * the gms build that introduced the import is the one that fails.
  *
  * If this test fails
  *   Put the Google-specific code in `src/gms`, and give `src/libre` a same-named

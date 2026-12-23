@@ -33,26 +33,26 @@ import dagger.hilt.android.AndroidEntryPoint
 /**
  * One group of device settings, as a sheet over the page.
  *
- * ## Why a sheet and not the settings screen
+ * The web panel lists app lock, screenshots, push delivery
+ * and notification detail as rows with their current values.
+ * Starting a whole other Activity from one of them (a
+ * full-screen page, its own toolbar, its own title that also
+ * says "Settings") would make a tap inside Settings appear to
+ * leave the app for a rival menu.
  *
- * The web panel lists app lock, screenshots, push delivery and notification
- * detail as rows with their current values. Starting a whole other Activity
- * from one of them (a full-screen page, its own toolbar, its own title that
- * also says "Settings") would make a tap inside Settings appear to leave the
- * app for a rival menu.
+ * This is the same layer idiom the panel itself uses: the
+ * page stays visible behind, the sheet carries only the group
+ * that was tapped, and it is dismissed rather than navigated
+ * away from. The iOS app presents its native settings as a
+ * sheet too.
  *
- * This is the same layer idiom the panel itself uses: the page stays visible
- * behind, the sheet carries only the group that was tapped, and it is
- * dismissed rather than navigated away from. The iOS app presents its native
- * settings as a sheet too.
- *
- * ## Why it hosts SettingsFragment rather than reimplementing the controls
- *
- * App lock is PIN dialogs, a biometric prompt and an auto-lock picker; push
- * delivery is a provider chooser, a distributor picker and a live status line.
- * Rebuilding that for the sheet would put the same logic in two places. The
- * fragment renders one group in focused mode ([SettingsFragment.focusedArgs]),
- * so the controls exist once.
+ * App lock is PIN dialogs, a biometric prompt and an
+ * auto-lock picker; push delivery is a provider chooser, a
+ * distributor picker and a live status line. Rebuilding that
+ * for the sheet would put the same logic in two places. The
+ * fragment renders one group in focused mode
+ * ([SettingsFragment.focusedArgs]), so the controls exist
+ * once.
  */
 @AndroidEntryPoint
 class DeviceSettingsSheet : ExpandedBottomSheetDialogFragment() {

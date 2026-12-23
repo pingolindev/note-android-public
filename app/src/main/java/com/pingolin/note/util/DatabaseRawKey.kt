@@ -24,34 +24,33 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.io.File
 
 /**
- * Skip SQLCipher's 256,000-round PBKDF2 on every database open, without ever
- * rewriting the database.
+ * Skip SQLCipher's 256,000-round PBKDF2 on every database
+ * open, without ever rewriting the database.
  *
- * ## The cost
+ * `DatabasePassphraseManager` hands Room a random 256-bit
+ * passphrase, and SQLCipher then stretches it with
+ * PBKDF2-HMAC-SHA512 at its 4.x default of 256,000
+ * iterations, on a key that is already full-entropy, so
+ * the stretching adds nothing. It costs ~509ms of CPU per
+ * connection on a slow phone (`NoteListRemoteViewsFactory`
+ * carries the same figure), and the pool opens two.
  *
- * `DatabasePassphraseManager` hands Room a random 256-bit passphrase, and
- * SQLCipher then stretches it with PBKDF2-HMAC-SHA512 at its 4.x default of
- * 256,000 iterations, on a key that is already full-entropy, so the stretching
- * adds nothing. It costs ~509ms of CPU per connection on a slow
- * phone (`NoteListRemoteViewsFactory` carries the same figure), and the pool
- * opens two.
+ * The obvious approach is `PRAGMA rekey` to a fresh raw
+ * key, and it is the wrong one here: it re-encrypts every
+ * page of a database that holds the offline OUTBOX (edits
+ * made with no signal, which exist nowhere else until they
+ * sync). An interrupted rekey can take those with it.
  *
- * ## Why this does not rekey
- *
- * The obvious approach is `PRAGMA rekey` to a fresh raw key, and it is the
- * wrong one here: it re-encrypts every page of a database that holds the
- * offline OUTBOX (edits made with no signal, which exist nowhere else until
- * they sync). An interrupted rekey can take those with it.
- *
- * So this never writes to the database at all. SQLCipher's derived key is a
- * pure function of (passphrase, salt, iterations), and the salt is the first 16
- * bytes of the file. Compute the same key once, hand it back as a raw key
- * (`x'<64 hex>'`, which SQLCipher uses directly instead of deriving), and the
- * ciphertext is untouched: the bytes on disk are identical either way. The
- * worst case is that we compute the wrong key and fall back, having modified
+ * So this never writes to the database at all.
+ * SQLCipher's derived key is a pure function of
+ * (passphrase, salt, iterations), and the salt is the
+ * first 16 bytes of the file. Compute the same key once,
+ * hand it back as a raw key (`x'<64 hex>'`, which
+ * SQLCipher uses directly instead of deriving), and the
+ * ciphertext is untouched: the bytes on disk are
+ * identical either way. The worst case is that we
+ * compute the wrong key and fall back, having modified
  * nothing.
- *
- * ## The rollback path
  *
  * Three layers, in order:
  *
@@ -67,8 +66,9 @@ import java.io.File
  *     so "fall back" is always "do exactly what the app does without the
  *     cache".
  *
- * Clearing the cache is therefore always safe, and is the remedy for anything
- * unexpected: the next open pays the KDF again, with no migration to undo.
+ * Clearing the cache is therefore always safe, and is the
+ * remedy for anything unexpected: the next open pays the
+ * KDF again, with no migration to undo.
  */
 object DatabaseRawKey {
 
